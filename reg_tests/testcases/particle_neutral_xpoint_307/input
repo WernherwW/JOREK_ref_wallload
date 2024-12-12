@@ -7,7 +7,7 @@
   restart_particles=.f.
 
   tstep_n=10.
-  nstep_n=1
+  nstep_n=3
 
   nout = 1
 
@@ -22,7 +22,6 @@
 
   deuterium_adas    = .true.
 
-  n_particles        = 1e4 
   tstep_particles    = 5.d-7
   filter_perp_n0     = 0.d0 
   filter_hyper_n0    = 1.d-10
@@ -154,6 +153,7 @@
   particle_configs(1)%coupling_scheme = 'ncs'
   particle_configs(1)%n_particles     = 1e4
   particle_configs(1)%type            = 'particle_kinetic_leapfrog'
+  particle_configs(1)%atom_data_suffix = '12_h'
 
  /
  
