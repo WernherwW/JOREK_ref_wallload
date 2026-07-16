@@ -8,7 +8,7 @@ use coupling_variables
 
 implicit none
 private
-public  :: use_ncs, use_ics, use_rep, use_epp, use_epc, use_epf, use_kin_recomb_global, n_ics
+public  :: use_ncs, use_ics, use_rep, use_epp, use_epc, use_epf, use_kin_recomb_global, n_ics, use_rep_gc
 public  :: check_compatibility_and_determine_coupling_schemes, determine_coupling_variables
 
 ! the variables below are global variables determined by scanning over particle groups, 
@@ -22,6 +22,8 @@ logical :: use_epf               = .false. !< use full anisotropic pressure tens
 logical :: use_kin_recomb_global = .false. !< whether recombination is required (has effect on both fluid and kinetic side)
 integer :: n_ics                 = 0       !< number of ics groups in the simulation
 integer :: ierr                            !< mpi error code
+logical :: use_rep_gc            = .false. !< use pressure coupling scheme for guiding center runaway electrons
+
 contains
 
     
@@ -64,6 +66,11 @@ subroutine check_compatibility_and_determine_coupling_schemes()
         call check_no_ics_ncs_params(group_num)
         call check_compatibility_epf(group_num)
         use_epf = .true.
+       !>guiding center RE 
+      case ('reg')
+        call check_no_epf_params(group_num)
+        call check_no_ics_ncs_params(group_num)
+        use_rep_gc = .true.
       case ('non')
         
       case default
@@ -400,6 +407,12 @@ subroutine determine_coupling_variables()
     enddo
   endif
 
+  if (use_rep_gc) then
+    do i=1, size(rep_gc_var_names)
+      call assess_and_accumulate_variable(rep_gc_var_names(i), coupling_var_idx, coupling_vars)
+    enddo
+  endif
+
   if (use_epf) then
     do i=1, size(epf_var_names)
       call assess_and_accumulate_variable(epf_var_names(i), coupling_var_idx, coupling_vars)
@@ -432,6 +445,14 @@ subroutine determine_coupling_variables()
         P_perp_idx_kin = final_var_idx
       case ("j_Phi")
         j_Phi_idx_kin = final_var_idx
+
+      case ("M_r")
+        M_r_idx_kin  = final_var_idx
+      case ("M_z")
+        M_z_idx_kin = final_var_idx
+      case ("M_phi")
+        M_phi_idx_kin = final_var_idx
+
       case ("imp_q")
         continue       !< do nothing as already handled above in use_ics loop
       !> epf coupling vars
