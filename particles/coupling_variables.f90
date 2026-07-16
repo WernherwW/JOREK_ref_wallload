@@ -49,8 +49,18 @@ module coupling_variables
     "P_perp",   & !> perpendicular component of dynamic pressure tensor
     "j_Phi"     & !> Phi compoment of current  
   ]
+  ! REP_GC (Pressure coupling scheme for guiding center runaway electrons)
 
+  character(len=var_name_len), dimension(6) :: rep_gc_var_names = [character(len=var_name_len) :: &
+    "P_par",    & !> parallel component of dynamic pressure tensor
+    "P_perp",   & !> perpendicular component of dynamic pressure tensor
+    "j_Phi",     & !> Phi compoment of guiding center current  
+    "M_r",   & !> r compoment of magnezation current
+    "M_z",   &!> z compoment of magnezation current
+    "M_phi"  &!> phi compoment of magnezation current
+  ]
   ! EPF (Full pressure coupling for energetic particles)
+
   character(len=var_name_len), dimension(7) :: epf_var_names = [character(len=var_name_len) :: &
     "PI_RR",     & !> (R,R)     component of full pressure tensor
     "PI_ZZ",     & !> (Z,Z)     component of full pressure tensor
@@ -83,7 +93,9 @@ module coupling_variables
   integer :: PI_RZ_idx_kin     = 0
   integer :: PI_RPHI_idx_kin   = 0
   integer :: PI_ZPHI_idx_kin   = 0
-
+  integer :: M_r_idx_kin    = 0
+  integer :: M_z_idx_kin   = 0
+  integer :: M_phi_idx_kin    = 0
   !> index of coupling variables specific to each impurity group
   integer :: ics_indices_kin(n_aux_var_max) = -1
 
