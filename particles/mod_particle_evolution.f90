@@ -269,7 +269,9 @@ contains
     use mod_basisfunctions
     use mod_particle_types, only: copy_particle_kinetic_leapfrog
     use mod_sampling, only: boxmueller_transform,sample_chi_squared_3
-    
+    use mod_math_operators, only: cross_product
+    use mod_gc_relativistic
+
     implicit none
     class(particle_sim), target, intent(inout)                :: sim
     integer, intent(in)                                       :: group_num
@@ -293,6 +295,7 @@ contains
     real(kind=8)                      :: psi, U, R_inv,gamma_m, Bn, v_p
     real(kind=8),dimension(3)         :: E, B,  A,  Bnorm, dBn,  b_,kappa, V_EB,V_GD,V_CD,curlb,dbdt,miu,v_par !Grad Drift
     real(kind=8),dimension(3,3)       :: dA, dB, dBnorm
+    real*8  ::  miu_r,miu_z,miu_phi,presure_perp,presure_par
 
 
     n_norm   = CENTRAL_DENSITY * 1.d20                              ! (number) density normalisation
@@ -306,7 +309,8 @@ contains
       !$omp schedule(runtime)         &
       !$omp private(j, k, m, n, HZ, HH, HH_s, HH_t, E, B, psi, U,  &
       !$omp b_, presure_perp, presure_par, v_jPhi, i_tor, ifail, &
-      !$omp v_par, gamma_m ) &
+      !$omp v_par, gamma_m,miu_r,miu_z,miu_phi,R_inv,A,dA, dB, dBnorm,Bnorm,Bn,dBn,  &
+      !$omp curlb,dbdt,kappa, V_EB,V_GD,V_CD,miu,v_p ) &
       !$omp shared (nstep_part_adj, tstep_part_adj, sim, group_num, rho_norm, &
       !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,M_r_idx_kin,M_z_idx_kin,M_phi_idx_kin) &
       !$omp reduction(+:feedback_rhs)    
