@@ -211,7 +211,8 @@ real*8     :: visco_fact_old, visco_fact_new
 real*8     :: aux_rho0, aux_E0, aux_mom_par0
 real*8     :: aux_E0_Ti, aux_E0_Te
 real*8     :: aux_P_par_re, aux_P_perp_re, aux_jre, aux_jre_ind
-
+! --- j_mag = curl(M), phi component included here, 
+real*8     :: curl_mag3
 ! --- Full pressure tensor coupling variables 
 real*8     :: aux_PIRR, aux_PIRR_s, aux_PIRR_t, aux_PIRR_R, aux_PIRR_Z,aux_PIRR_p
 real*8     :: aux_PIZZ, aux_PIZZ_s, aux_PIZZ_t, aux_PIZZ_R, aux_PIZZ_Z,aux_PIZZ_p
@@ -733,10 +734,21 @@ do i=1,n_vertex_max
           end if
 
           !> kinetic runaway electrons 
-          if (use_rep) then !> kinetic RE pressure coupling scheme
-            aux_P_par_re      = ( - x_t(ms,mt) * eq_aux_s(mp,P_par_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,P_par_idx_kin,ms,mt) ) / xjac
-            aux_P_perp_re     = ( - x_t(ms,mt) * eq_aux_s(mp,P_perp_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,P_perp_idx_kin,ms,mt) ) / xjac
-            aux_jre           = eq_aux_g(mp,j_Phi_idx_kin,ms,mt)
+            if (use_rep) then !> kinetic RE pressure coupling scheme
+              aux_P_par_re      = ( - x_t(ms,mt) * eq_aux_s(mp,P_par_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,P_par_idx_kin,ms,mt) ) / xjac
+              aux_P_perp_re     = ( - x_t(ms,mt) * eq_aux_s(mp,P_perp_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,P_perp_idx_kin,ms,mt) ) / xjac
+              
+              aux_jre           = eq_aux_g(mp,j_Phi_idx_kin,ms,mt)
+            else if (use_rep_gc) then !> kinetic GC RE pressure coupling scheme
+              aux_P_par_re      = ( - x_t(ms,mt) * eq_aux_s(mp,P_par_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,P_par_idx_kin,ms,mt) ) / xjac
+              aux_P_perp_re     = ( - x_t(ms,mt) * eq_aux_s(mp,P_perp_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,P_perp_idx_kin,ms,mt) ) / xjac
+              
+              curl_mag3 = -(   y_t(ms,mt) * eq_aux_s(mp,M_z_idx_kin,ms,mt) - y_s(ms,mt) * eq_aux_t(mp,M_z_idx_kin,ms,mt) ) / xjac & 
+              + ( - x_t(ms,mt) * eq_aux_s(mp,M_r_idx_kin,ms,mt) + x_s(ms,mt) * eq_aux_t(mp,M_r_idx_kin,ms,mt) ) / xjac
+              
+              aux_jre           = eq_aux_g(mp,j_Phi_idx_kin,ms,mt)+curl_mag3
+
+
             if (keep_current_prof) then
               aux_jre_ind = 0.d0
             else
