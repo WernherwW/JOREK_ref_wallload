@@ -18,7 +18,7 @@ module mod_particle_evolution
 
     implicit none
     private
-    public :: evolve_particle_group, evolve_REs
+    public :: evolve_particle_group, evolve_REs,evolve_REs_gc
 contains
 
   !> For each particle group, this function does the following:
@@ -82,6 +82,10 @@ contains
         call evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
       case ('epf')
         call evolve_epf(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
+      case ('reg')
+        call evolve_REs_gc(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
+
+
       case default
         write(*,*) "ERROR: Unknown coupling scheme: '", part_group%coupling_scheme, "' found for group '", part_group%id, "'"
         stop 1
@@ -121,7 +125,17 @@ contains
       jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin)  = jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin)  + feedback_rhs(:,:,:,:,P_perp_idx_kin)
       jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin)   = jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin)   + feedback_rhs(:,:,:,:,j_Phi_idx_kin)
     endif
-
+    !> reg specific projections
+    if (part_group%coupling_scheme == 'reg') then
+      feedback_rhs = feedback_rhs / real(nstep_part_adj,8) 
+      jorek_feedback%rhs(:,:,:,:,P_par_idx_kin)   = jorek_feedback%rhs(:,:,:,:,P_par_idx_kin)   + feedback_rhs(:,:,:,:,P_par_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin)  = jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin)  + feedback_rhs(:,:,:,:,P_perp_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin)   = jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin)   + feedback_rhs(:,:,:,:,j_Phi_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,M_r_idx_kin)   = jorek_feedback%rhs(:,:,:,:,M_r_idx_kin)   + feedback_rhs(:,:,:,:,M_r_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,M_z_idx_kin)  = jorek_feedback%rhs(:,:,:,:,M_z_idx_kin)  + feedback_rhs(:,:,:,:,M_z_idx_kin)
+      jorek_feedback%rhs(:,:,:,:,M_phi_idx_kin)   = jorek_feedback%rhs(:,:,:,:,M_phi_idx_kin)   + feedback_rhs(:,:,:,:,M_phi_idx_kin)
+ 
+    endif
     !> epf specific projection
     if (part_group%coupling_scheme == 'epf') then
       jorek_feedback%rhs(:,:,:,:,PI_RR_idx_kin)     = jorek_feedback%rhs(:,:,:,:,PI_RR_idx_kin)     + feedback_rhs(:,:,:,:,PI_RR_idx_kin)
@@ -248,6 +262,135 @@ contains
     
   end subroutine evolve_REs
 
+  subroutine evolve_REs_gc(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
+    use mod_project_particles
+    use mod_random_seed
+    use mod_interp, only: mode_moivre
+    use mod_basisfunctions
+    use mod_particle_types, only: copy_particle_kinetic_leapfrog
+    use mod_sampling, only: boxmueller_transform,sample_chi_squared_3
+    
+    implicit none
+    class(particle_sim), target, intent(inout)                :: sim
+    integer, intent(in)                                       :: group_num
+    real*8,allocatable,          intent(inout)                :: feedback_rhs(:,:,:,:,:)
+    type(count_action)                                        :: counter
+    type(pcg32_rng), dimension(:), allocatable, intent(inout) :: rng
+    real*8,  intent(in)                                       :: tstep_part_adj
+    integer, intent(in)                                       :: nstep_part_adj
+
+    character(len=3) :: cs
+
+    !> RE specific variables
+    real*8    :: n_norm, rho_norm
+    real*8    :: HZ(n_tor), HH(4,4), HH_s(4,4), HH_t(4,4)
+    real*8    :: v_jR, v_jZ, v_jPhi, v_Ppar, v_Pperp
+
+    real*8    :: cylindrical_velocity(3), cylindrical_momentum(3)
+    real*8    :: v_perp, proj_factor
+    integer   :: j, k, m, n, ifail, i_tor, n_lost
+
+    real(kind=8)                      :: psi, U, R_inv,gamma_m, Bn, v_p
+    real(kind=8),dimension(3)         :: E, B,  A,  Bnorm, dBn,  b_,kappa, V_EB,V_GD,V_CD,curlb,dbdt,miu,v_par !Grad Drift
+    real(kind=8),dimension(3,3)       :: dA, dB, dBnorm
+
+
+    n_norm   = CENTRAL_DENSITY * 1.d20                              ! (number) density normalisation
+    rho_norm = CENTRAL_MASS * ATOMIC_MASS_UNIT * n_norm                  ! rho_SI = rho_norm * rho
+
+    ! Loop over all particle groups
+    n_lost = 0
+    select type (particles => sim%groups(group_num)%particles)
+    type is (particle_gc_relativistic)	
+      !$omp parallel do default(none) &
+      !$omp schedule(runtime)         &
+      !$omp private(j, k, m, n, HZ, HH, HH_s, HH_t, E, B, psi, U,  &
+      !$omp b_, presure_perp, presure_par, v_jPhi, i_tor, ifail, &
+      !$omp v_par, gamma_m ) &
+      !$omp shared (nstep_part_adj, tstep_part_adj, sim, group_num, rho_norm, &
+      !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,M_r_idx_kin,M_z_idx_kin,M_phi_idx_kin) &
+      !$omp reduction(+:feedback_rhs)    
+    do j=1,size(particles,1)
+        do k=1,nstep_part_adj
+          if (particles(j)%i_elm .le. 0) exit
+
+            call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
+            call mode_moivre(particles(j)%x(3), HZ)
+            R_inv = 1.d0/sim%groups(group_num)%particles(j)%x(1)
+
+            call sim%fields%calc_Qin(sim%time, sim%groups(group_num)%particles(j)%i_elm, sim%groups(group_num)%particles(j)%st, &              
+            sim%groups(group_num)%particles(j)%x(3), A, dA, B, dB, Bnorm, dBnorm, Bn, dBn, E)
+
+            call sim%fields%calc_EBNormBGradBCurlbDbdt(sim%time, sim%groups(group_num)%particles(j)%i_elm, sim%groups(group_num)%particles(j)%st, &              
+            sim%groups(group_num)%particles(j)%x(3),E,b_, Bn,dBn,curlb,dbdt)
+
+            gamma_m = sqrt(MASS_ELECTRON**2 + (particles(j)%p(1)**2+Bn * particles(j)%p(2) * 2.d0 * sim%groups(group_num)%mass)*ATOMIC_MASS_UNIT**2/SPEED_OF_LIGHT**2)
+            V_EB = cross_product(E,B) / Bn**2
+
+            !write(*,*) E(3),V_EB(1)
+            if(1 .eq. 1) then
+              V_EB = cross_product(E,B) / Bn**2
+              V_GD = -cross_product(B,dBn)* particles(j)%p(2) * 2.d0 * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT**2 / (Bn**2 * 2.d0 *EL_CHG * gamma_m)
+        
+              kappa(1) = b_(1) * dBnorm(1,1) + b_(2) * dBnorm(1,2) + b_(3) * dBnorm(1,3) *R_inv - b_(3)**2 * R_inv
+              kappa(2) = b_(1) * dBnorm(2,1) + b_(2) * dBnorm(2,2) + b_(3) * dBnorm(2,3) *R_inv 
+              kappa(3) = b_(1) * dBnorm(3,1) + b_(2) * dBnorm(3,2) + b_(3) * dBnorm(3,3) *R_inv + b_(1)* b_(3) * R_inv
+              V_CD = cross_product(kappa,B) * particles(j)%p(1)**2* ATOMIC_MASS_UNIT**2 / (Bn**2  *EL_CHG * gamma_m)
+
+
+             !write(*,*) V_EB(1), V_GD(2),V_CD(3) 
+              endif
+              miu(1) = -particles(j)%p(2) * b_(1)*ATOMIC_MASS_UNIT/gamma_m*MASS_ELECTRON
+              miu(2) = -particles(j)%p(2) * b_(2) * ATOMIC_MASS_UNIT/gamma_m*MASS_ELECTRON
+              miu(3) = -particles(j)%p(2) * b_(3) * ATOMIC_MASS_UNIT/gamma_m*MASS_ELECTRON
+
+              v_p = particles(j)%p(1)*ATOMIC_MASS_UNIT/gamma_m
+              v_par(1) = v_p * b_(1)
+              v_par(2) = v_p * b_(2)
+              v_par(3) = v_p * b_(3)
+            do m=1,n_vertex_max
+              do n=1,n_degrees
+                !v_jR  = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                !          * (V_EB(1) + V_GD(1) +V_CD(1)) *EL_CHG
+
+                !v_jZ  = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                !          * (V_EB(2) + V_GD(2) +V_CD(2)) *EL_CHG
+                v_jPhi  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                         * real(particles(j)%q, 8) * EL_CHG * (V_EB(3) + V_GD(3) +V_CD(3)+v_par(3))* particles(j)%x(1) * MU_ZERO      
+                miu_r  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                          * (miu(1))* MU_ZERO * particles(j)%x(1)
+                miu_z  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                          * (miu(2))* MU_ZERO * particles(j)%x(1)
+                miu_phi  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                          * (miu(3))* MU_ZERO * particles(j)%x(1)
+                presure_perp = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                            * (Bn * particles(j)%p(2) *  sim%groups(group_num)%mass*ATOMIC_MASS_UNIT**2/gamma_m)* MU_ZERO
+                presure_par = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
+                            * (particles(j)%p(1)**2/gamma_m*ATOMIC_MASS_UNIT**2)* MU_ZERO
+      
+      
+                do i_tor = 1,n_tor
+
+                  feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_par_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_par_idx_kin) + HZ(i_tor)*presure_par
+                  feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_perp_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_perp_idx_kin) + HZ(i_tor)*presure_perp
+                  
+                  feedback_rhs(n,m,particles(j)%i_elm,i_tor,j_Phi_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,j_Phi_idx_kin) + HZ(i_tor)*v_jPhi
+                  feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_r_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_r_idx_kin) + HZ(i_tor)*miu_r
+                  feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_z_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_z_idx_kin) + HZ(i_tor)*miu_z
+                  feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_phi_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_phi_idx_kin) + HZ(i_tor)*miu_phi
+                
+                enddo !n_tor
+              enddo !n_degrees
+            enddo !n_vertex_max	  
+
+            call runge_kutta_fixed_dt_gc_push_jorek(sim%fields,sim%time,tstep_part_adj, &
+              sim%groups(group_num)%mass,particles(j)) !< push in jorek fields
+
+        end do !< time steps
+      end do !< particles
+      !$omp end parallel do
+    end select
+  end subroutine evolve_REs_gc
 
 
   !> Internal function for gathering the feedback rhs values when using the ncs or ics coupling scheme
