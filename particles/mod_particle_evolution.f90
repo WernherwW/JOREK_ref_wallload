@@ -303,6 +303,7 @@ contains
 
     ! Loop over all particle groups
     n_lost = 0
+
     select type (particles => sim%groups(group_num)%particles)
     type is (particle_gc_relativistic)	
       !$omp parallel do default(none) &
@@ -315,6 +316,7 @@ contains
       !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,M_r_idx_kin,M_z_idx_kin,M_phi_idx_kin) &
       !$omp reduction(+:feedback_rhs)    
     do j=1,size(particles,1)
+
         do k=1,nstep_part_adj
           if (particles(j)%i_elm .le. 0) exit
 
@@ -342,7 +344,6 @@ contains
               V_CD = cross_product(kappa,B) * particles(j)%p(1)**2* ATOMIC_MASS_UNIT**2 / (Bn**2  *EL_CHG * gamma_m)
 
 
-             !write(*,*) V_EB(1), V_GD(2),V_CD(3) 
               endif
               miu(1) = -particles(j)%p(2) * b_(1)*ATOMIC_MASS_UNIT/gamma_m*MASS_ELECTRON
               miu(2) = -particles(j)%p(2) * b_(2) * ATOMIC_MASS_UNIT/gamma_m*MASS_ELECTRON
