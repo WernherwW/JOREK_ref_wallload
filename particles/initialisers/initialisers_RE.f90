@@ -9,7 +9,7 @@ module initialisers_RE
   use mod_pusher_tools, only: get_orthonormals
   use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
   use mod_model_settings
-  use phys_module, only: CENTRAL_DENSITY, CENTRAL_MASS, ATOMIC_MASS_UNIT, MU_ZERO
+  use phys_module, only: CENTRAL_DENSITY, CENTRAL_MASS, ATOMIC_MASS_UNIT, MU_ZERO, n_part_groups, part_group_configs
   use equil_info
   implicit none
 
@@ -45,7 +45,7 @@ pure function analytical_pdf(var) result(p)
 
   minor_r = sqrt((var(1)-Z_ax)**2 + (var(2)-R_ax)**2)
 
-  p = (1.d0 - (minor_r/LCFS_a)**2)**nu
+  p = (1.d0 - (minor_r)**2/4.d0)**nu
 
 end function analytical_pdf
 
@@ -68,6 +68,7 @@ subroutine basic_initialization(sim, group_num, rng, init_pdf, energy, pitch, st
   use phys_module, only: tstep_particles
   use mod_kinetic_relativistic
   use mod_sampling, only: boxmueller_transform
+  use mod_gc_relativistic
 
   type(particle_sim),                   intent(inout) :: sim
   integer,                              intent(in)    :: group_num
@@ -82,6 +83,8 @@ subroutine basic_initialization(sim, group_num, rng, init_pdf, energy, pitch, st
   real*8                                              :: e1(3), e2(3) 
   integer                                             :: num_part
   real*8,               allocatable                   :: ran_uniform(:), ran_gaussian(:)
+  class(particle_base), allocatable                   :: kineitc_particles(:)
+  type(particle_gc_relativistic)                       :: particle_out
 
   select case (trim(init_pdf))
     case ("RZ")
@@ -147,10 +150,54 @@ subroutine basic_initialization(sim, group_num, rng, init_pdf, energy, pitch, st
       gyro_angle = gyro_angle * TWOPI
 
       particles(j)%p = p_par(j) * B_norm + p_perp(j)*(e1*cos(gyro_angle) + e2*sin(gyro_angle))
+    end do
+    !$omp end parallel do 
 
+  end select
+
+  allocate(particle_kinetic_relativistic :: kineitc_particles(size(sim%groups(group_num)%particles)))
+
+  select type (particles_gc => sim%groups(group_num)%particles)
+  type is (particle_gc_relativistic)
+  select type (p_full => kineitc_particles)
+  type is (particle_kinetic_relativistic) 
+    !$omp parallel do default(none) &
+    !$omp private(E, B, psi, U, B_cart, B_norm, e1, e2, gyro_angle, j,particle_out) &
+    !$omp shared (sim, tstep_particles, p_par, p_perp, num_part,group_num)
+
+    do j=1,num_part
+      p_full(j)%x(1)=sim%groups(group_num)%particles(j)%x(1)
+      p_full(j)%x(2)=sim%groups(group_num)%particles(j)%x(2)
+      p_full(j)%x(3)=sim%groups(group_num)%particles(j)%x(3)
+      p_full(j)%st(1)=sim%groups(group_num)%particles(j)%st(1)
+      p_full(j)%st(2)=sim%groups(group_num)%particles(j)%st(2)
+      p_full(j)%i_elm=sim%groups(group_num)%particles(j)%i_elm
+      ! Extract magnetic field and convert to cartesian coordinates
+      call sim%fields%calc_EBpsiU(sim%time, particles_gc(j)%i_elm, p_full(j)%st, p_full(j)%x(3), E, B, psi, U)
+      B_cart = vector_cylindrical_to_cartesian(p_full(j)%x(3),B)
+
+      B_norm = B_cart/norm2(B_cart)
+
+      ! Generate perpendicular component based on sampled gyro angle
+      call get_orthonormals(B_norm, e1, e2)
+      call random_number(gyro_angle)
+      gyro_angle = gyro_angle * TWOPI
+
+      p_full(j)%p = p_par(j) * B_norm + p_perp(j)*(e1*cos(gyro_angle) + e2*sin(gyro_angle))   
+
+      particle_out = relativistic_kinetic_to_relativistic_gc(sim%fields%node_list, &
+                                              sim%fields%element_list, p_full(j), sim%groups(group_num)%mass, B)
+      particles_gc(j)%p(1) = -particle_out%p(1)
+      particles_gc(j)%p(2) = particle_out%p(2)
+
+
+
+      particles_gc(j)%x = particle_out%x
     end do
     !$omp end parallel do 
   end select
+  end select
+
 
   deallocate(p_tot)
   deallocate(p_par)
