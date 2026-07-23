@@ -28,6 +28,8 @@ module mod_initialise_particles
       !> initialisation of runaway electrons
       case('rep')
         call initialise_group_RE(sim, i)
+      case('reg')
+        call initialise_group_RE_gc(sim, i)        
       !> initialisation of energetic particles
       case ('epc', 'epp', 'epf')
         call initialise_group_EP(sim, i)
@@ -82,7 +84,46 @@ module mod_initialise_particles
     end select
 
   end subroutine initialise_group_RE
+  subroutine initialise_group_RE_gc(sim, group_num)
+    use mod_pcg32_rng
+    use mod_kinetic_relativistic
+    implicit none
+    class(particle_sim), intent(inout) :: sim
+    integer,             intent(in)    :: group_num
+    character(len=50)                  :: init_function_name, init_pdf_name
+    type(type_part_group_config)       :: config
+    
 
+
+    config             = part_group_configs(matching_part_config_indices(group_num))
+    init_function_name = config%init_function
+    init_pdf_name      = config%init_pdf
+
+    select case (trim(init_function_name))
+      case ("basic")
+        !> Call initialiser subroutine
+        if (sim%my_id == 0) write(*,*) "  Using the 'basic_initialization' function, with PDF: ", trim(init_pdf_name)
+        call basic_initialization(sim, group_num, pcg32_rng(), init_pdf_name, config%re_energy, config%re_pitch, config%re_std_energy)
+        !> Set particle charge and weight
+        select type (particles => sim%groups(group_num)%particles)
+        type is (particle_gc_relativistic)
+          particles(:)%q = -1  !> default electron charge
+          particles(:)%weight = config%num_re / config%n_particles
+        end select
+
+        if (sim%my_id == 0) then 
+          write(*,*) "----- Finished initialisation for group '", config%id, "' with coupling scheme '", config%coupling_scheme, "' -----"
+          write(*,*) ""
+        endif
+      case default
+        if (sim%my_id == 0) then
+          write(*,*) "ERROR: ", trim(init_function_name), " is not a valid initialisation function "
+          write(*,*) "  for group '", config%id, "' with coupling scheme: '", config%coupling_scheme, "'"
+        endif
+        stop 1
+    end select
+
+  end subroutine initialise_group_RE_gc
   subroutine initialise_group_EP(sim, group_num)
     use mod_pcg32_rng
 
