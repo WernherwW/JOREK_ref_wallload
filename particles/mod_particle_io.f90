@@ -136,15 +136,21 @@ use_hdf5_access_properties,collective_mpio_in,mpi_comm_in,mpi_info_in)
     !> different size of particle lists per each group so we gather the
     !> particle list size for all groups firstly
     n_groups = size(sim%groups,1); allocate(n_particles_loc(n_groups)); n_particles_loc=0;
+
     do ii=1,n_groups
       n_particles_loc(ii) = size(sim%groups(ii)%particles,1)
     enddo
-    allocate(n_particles_glob(sim%n_mpi*n_groups,1)); n_particles_glob=0;
-    call MPI_Allgather(n_particles_loc,n_groups,MPI_INTEGER,n_particles_glob(:,1),n_groups,&
+
+    !allocate(n_particles_glob(sim%n_mpi*n_groups,1)); n_particles_glob=0;
+    allocate(n_particles_glob(sim%n_mpi,n_groups))
+
+    call MPI_Allgather(n_particles_loc,n_groups,MPI_INTEGER,n_particles_glob,n_groups,&
     MPI_INTEGER,mpi_comm_loc,ierr)
-    n_particles_glob = transpose(reshape(n_particles_glob,(/n_groups,sim%n_mpi/)))
+    !n_particles_glob = transpose(reshape(n_particles_glob,(/n_groups,sim%n_mpi/)))
+    n_particles = size(sim%groups(1)%particles,1)
     !> write particle list data into HDF5 file
     do ii=1,n_groups
+
       if(.not.allocated(sim%groups(ii)%particles)) then
         if(sim%my_id.eq.master_task) write(*,*) "WARNING: particle list N# ",&
         ii,"  not allocated: skip!"; cycle;
