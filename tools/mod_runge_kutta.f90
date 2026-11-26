@@ -345,7 +345,7 @@ contains
   !>   ifail:    (integer) if 0 the integration failed
   subroutine runge_kutta_fixed_dt(compute_rhs,fields,n_variables, &
     n_int_parameters,n_real_parameters,t,dt,solution_old,         &
-    int_parameters,real_parameters,solution,ifail,use_failed_stage)
+    int_parameters,real_parameters,solution,ifail)
     !> modules
     use mod_fields, only: fields_base
     implicit none
@@ -357,26 +357,16 @@ contains
     real(kind=8), dimension(n_variables), intent(in)       :: solution_old
     integer, dimension(n_int_parameters), intent(in)       :: int_parameters
     real(kind=8), dimension(n_real_parameters), intent(in) :: real_parameters
-    !> Return the failed stage state when the caller uses it to locate a mesh exit.
-    logical, optional, intent(in) :: use_failed_stage
     !> output variables
     integer, intent(out)                              :: ifail
     real(kind=8), dimension(n_variables), intent(out) :: solution
     !> internal variables
     real(kind=8), dimension(n_variables*n_stages) :: differentials
-    real(kind=8), dimension(n_variables) :: stage_solution
 
     !> compute Runge-Kutta differentials
     call compute_runge_kutta_differentials(compute_rhs,fields,n_variables, &
       n_int_parameters,n_real_parameters,t,dt,solution_old,                &
-      int_parameters,real_parameters,differentials,ifail,stage_solution)
-
-    if (present(use_failed_stage)) then
-      if (use_failed_stage .and. ifail == 0) then
-        solution = stage_solution
-        return
-      endif
-    endif
+      int_parameters,real_parameters,differentials,ifail)
 
     !> compute runge-kutta solution
     call compute_runge_kutta_solution(n_variables,solution_old, &
@@ -404,7 +394,7 @@ contains
   subroutine compute_runge_kutta_differentials(compute_rhs, &
     fields,n_variables,n_int_parameters,n_real_parameters,  &
     t,dt,solution_old,int_parameters,real_parameters,       &
-    differentials,ifail,last_stage_solution)
+    differentials,ifail)
     !> load module
     use mod_fields, only: fields_base
     implicit none
@@ -426,7 +416,6 @@ contains
     !> output variables
     integer,intent(out)                                        :: ifail
     real(kind=8), dimension(n_variables*n_stages), intent(out) :: differentials
-    real(kind=8), optional, intent(out) :: last_stage_solution(n_variables)
     !> internal variables
     integer                              :: i, j
     integer                              :: counter !< stage counter
@@ -437,7 +426,6 @@ contains
     deltas = 0.d0
     differentials = 0.d0
 
-    if (present(last_stage_solution)) last_stage_solution = solution_old
     !> compute the first derivatives
     call compute_rhs(fields,n_variables,n_int_parameters,n_real_parameters, &
       t,solution_old,solution_old,int_parameters,real_parameters,           &
@@ -458,7 +446,6 @@ contains
          n_real_parameters,t_new,solution_old,solution_old+dt*deltas, &
          int_parameters,real_parameters,                              &
          differentials(i*n_variables+1:(i+1)*n_variables),ifail)
-       if (present(last_stage_solution) .and. ifail == 0) last_stage_solution = solution_old + dt*deltas
        deltas = 0.d0 !< re-initialise the deltas variable
     enddo
     differentials = dt*differentials !< compute differentials from derivatives

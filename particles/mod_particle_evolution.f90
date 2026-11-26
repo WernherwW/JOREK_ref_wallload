@@ -141,7 +141,6 @@ contains
   end subroutine evolve_particle_group
 
   subroutine evolve_REs(sim, group_num, feedback_rhs, rng, tstep_part_adj, nstep_part_adj)
-    use mod_gc_relativistic, only: runge_kutta_fixed_dt_gc_push_jorek
     use mod_project_particles
     use mod_random_seed
     use mod_interp, only: mode_moivre
@@ -167,20 +166,16 @@ contains
 
     real*8    :: E(3), B(3), B_norm2(3), psi, U
     real*8    :: cylindrical_velocity(3), cylindrical_momentum(3)
-    real*8    :: v_par, v_perp, v_phi, gamma_m, proj_factor
-    real*8    :: mass, block_start_time, particle_time, gamma_mass, p_perp_squared
-    integer   :: j, k, m, n, ifail, i_tor
+    real*8    :: v_par, v_perp, gamma_m, proj_factor
+    integer   :: j, k, m, n, ifail, i_tor, n_lost
 
     n_norm   = CENTRAL_DENSITY * 1.d20                              ! (number) density normalisation
     rho_norm = CENTRAL_MASS * ATOMIC_MASS_UNIT * n_norm                  ! rho_SI = rho_norm * rho
 
-    mass = sim%groups(group_num)%mass
-    block_start_time = sim%time
-    if (sim%istep_inner_loop > 0) then
-      ! kinetic_main stores the end time of the fluid step and the end index of this block.
-      block_start_time = sim%time - (sim%nstep_inner_loop - sim%istep_inner_loop + nstep_part_adj)*tstep_part_adj
-    endif
-    associate (particles => sim%groups(group_num)%particles)
+    ! Loop over all particle groups
+    n_lost = 0
+    select type (particles => sim%groups(group_num)%particles)
+    type is (particle_kinetic_relativistic)
       if(use_manual_random_seed) then
         !$ call omp_set_schedule(omp_sched_static,10)
       else
@@ -190,46 +185,31 @@ contains
       !$omp schedule(runtime)         &
       !$omp private(j, k, m, n, HZ, HH, HH_s, HH_t, E, B, psi, U,  &
       !$omp B_norm2, proj_factor, v_Ppar, v_Pperp, v_jPhi, i_tor, ifail, &
-      !$omp cylindrical_velocity, cylindrical_momentum, v_par, v_perp, v_phi, gamma_m, &
-      !$omp particle_time, gamma_mass, p_perp_squared) &
-      !$omp shared (nstep_part_adj, tstep_part_adj, sim, particles, mass, rho_norm, block_start_time, &
+      !$omp cylindrical_velocity, cylindrical_momentum, v_par, v_perp, gamma_m ) &
+      !$omp shared (nstep_part_adj, tstep_part_adj, sim, group_num, rho_norm, &
       !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin) &
       !$omp reduction(+:feedback_rhs)
   
       do j=1,size(particles,1)
-        particle_time = block_start_time
         do k=1,nstep_part_adj
           if (particles(j)%i_elm .le. 0) exit
   
           call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
           call mode_moivre(particles(j)%x(3), HZ)
   
-          select type (particle => particles(j))
-          type is (particle_kinetic_relativistic)
-            cylindrical_momentum = vector_cartesian_to_cylindrical(particle%x(3), particle%p)
-            cylindrical_velocity = cylindrical_momentum / &
-                                    sqrt(dot_product(cylindrical_momentum,cylindrical_momentum)/SPEED_OF_LIGHT**2 + mass**2)
-            call sim%fields%calc_EBpsiU(sim%time, particle%i_elm, particle%st, particle%x(3), E, B, psi, U)
-            B_norm2 = B/norm2(B)
-            v_par = dot_product(cylindrical_velocity, B_norm2)
-            v_perp = norm2(cylindrical_velocity - v_par * B_norm2)
-            v_phi = cylindrical_velocity(3)
-            gamma_m = sqrt(MASS_ELECTRON**2 + dot_product(cylindrical_momentum,cylindrical_momentum) &
-                           * ATOMIC_MASS_UNIT**2/SPEED_OF_LIGHT**2)
-          type is (particle_gc_relativistic)
-            call sim%fields%calc_EBpsiU(particle_time, particle%i_elm, particle%st, particle%x(3), E, B, psi, U)
-            B_norm2 = B/norm2(B)
-            ! Gyro-averaged moments from parallel momentum and magnetic moment.
-            p_perp_squared = 2.d0 * mass * norm2(B) * particle%p(2)
-            gamma_mass = sqrt(mass**2 + (particle%p(1)**2 + p_perp_squared)/SPEED_OF_LIGHT**2)
-            v_par = particle%p(1) / gamma_mass
-            v_perp = sqrt(p_perp_squared) / gamma_mass
-            v_phi = v_par * B_norm2(3)
-            gamma_m = gamma_mass * ATOMIC_MASS_UNIT
-          class default
-            exit
-          end select
-
+          ! Determines velocity in cylindrical coordinates
+          cylindrical_momentum = vector_cartesian_to_cylindrical(particles(j)%x(3), particles(j)%p)
+          cylindrical_velocity = cylindrical_momentum / &
+                                  sqrt(dot_product(cylindrical_momentum,cylindrical_momentum)/SPEED_OF_LIGHT**2 + sim%groups(group_num)%mass**2)
+  
+          ! Uncomment for PCS
+          call sim%fields%calc_EBpsiU(sim%time, particles(j)%i_elm, particles(j)%st, particles(j)%x(3), E, B, psi, U)
+          B_norm2 = B/norm2(B)
+  
+          v_par   = dot_product(cylindrical_velocity, B_norm2)
+          v_perp  = norm2(cylindrical_velocity - v_par * B_norm2)
+          gamma_m = sqrt(MASS_ELECTRON**2 + dot_product(cylindrical_momentum,cylindrical_momentum)*ATOMIC_MASS_UNIT**2/SPEED_OF_LIGHT**2)
+  
           do n=1,n_degrees
             do m=1,n_vertex_max
   
@@ -240,7 +220,7 @@ contains
               v_Ppar  = proj_factor * gamma_m * v_par**2 * MU_ZERO
               v_Pperp = proj_factor * gamma_m * v_perp**2 / 2.d0 * MU_ZERO
   
-              v_jPhi  = - proj_factor * real(particles(j)%q, 8) * EL_CHG * v_phi * particles(j)%x(1) * MU_ZERO
+              v_jPhi  = - proj_factor * real(particles(j)%q, 8) * EL_CHG * cylindrical_velocity(3) * particles(j)%x(1) * MU_ZERO
               
 
               do i_tor = 1,n_tor
@@ -257,18 +237,14 @@ contains
             enddo
           enddo
   
-          select type (particle => particles(j))
-          type is (particle_kinetic_relativistic)
-            call volume_preserving_push_jorek(particle, sim%fields, mass, sim%time, tstep_part_adj, ifail)
-          type is (particle_gc_relativistic)
-            call runge_kutta_fixed_dt_gc_push_jorek(sim%fields, particle_time, tstep_part_adj, mass, particle)
-            particle_time = particle_time + tstep_part_adj
-          end select
+          call volume_preserving_push_jorek(particles(j),sim%fields,sim%groups(group_num)%mass,sim%time,tstep_part_adj,ifail)
+  
+  
         end do !< steps
       end do !< particles
       !$omp end parallel do 
   
-    end associate
+    end select
     
   end subroutine evolve_REs
 
