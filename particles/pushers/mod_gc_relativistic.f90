@@ -243,7 +243,7 @@ contains
     implicit none
     !> input/output variables
     type(particle_gc_relativistic), intent(inout) :: particle
-    real(kind=8), intent(inout)                   :: t
+    real(kind=8), intent(in)                      :: t
     !> input variables
     class(fields_base), intent(in) :: fields
     real(kind=8), intent(in)       :: dt, mass
@@ -258,7 +258,7 @@ contains
     call runge_kutta_fixed_dt(compute_relativistic_gc_derivatives_jorek, &
          fields,4,2,4,t,dt,[particle%x(1),particle%x(2),particle%x(3),      &
          particle%p(1)],[particle%i_elm,int(particle%q)],[particle%st(1),   &
-         particle%st(2),mass,particle%p(2)],solution_new,ifail)
+         particle%st(2),mass,particle%p(2)],solution_new,ifail,use_failed_stage=.true.)
 
     !> compute the new local coordinates
     call find_rz_nearby(fields%node_list, &
