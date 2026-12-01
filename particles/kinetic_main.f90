@@ -39,14 +39,13 @@ use mod_edge_elements, only: edge_elements
 use mod_atomic_coeff_deuterium, only: ad_deuterium 
 use data_structure, only: type_bnd_element_list, type_bnd_node_list 
 use mod_boundary,   only: boundary_from_grid
-use mod_coupling_settings, only: use_kin_recomb_global
 use mod_initialise_particles
 use equil_info
 use mod_output_file_routines, only: write_to_outputfile
 use mod_neutral_density, only: get_neutral_density
 use mod_impurity,        only: init_imp_adas
 
-use phys_module, only: index_now, index_start
+use phys_module, only: index_now, xtime_radiation
 use phys_module, only: tstep,tstep_n,restart_particles, restart, t_start, nout
 use phys_module, only: CENTRAL_MASS, CENTRAL_DENSITY, xcase, xpoint
 use phys_module, only: n_part_groups, n_aux_var, n_valves_max
@@ -157,10 +156,10 @@ if (deuterium_adas) ad_deuterium =  read_adf11(sim%my_id,'96_h') !< move to core
 
 #if (defined WITH_Impurities)
   ! --- Read ADAS data and generate coronal equilibrium if needed
-  call init_imp_adas(sim%my_id, initialize_history=(sim%my_id /= 0 .or. index_start == 0))
+  call init_imp_adas(sim%my_id, initialize_history=(sim%my_id /= 0 .or. .not. allocated(xtime_radiation)))
 #else
   if (use_imp_adas .and. any(nimp_bg(1:n_adas) > 0.d0)) then
-    call init_imp_adas(sim%my_id, initialize_history=(sim%my_id /= 0 .or. index_start == 0))
+    call init_imp_adas(sim%my_id, initialize_history=(sim%my_id /= 0 .or. .not. allocated(xtime_radiation)))
   endif
 #endif
 

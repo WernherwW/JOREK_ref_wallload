@@ -78,15 +78,15 @@ module mod_impurity
     end if
 
     if (allocated(xtime_radiation)) call tr_deallocate(xtime_radiation,"xtime_radiation",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_radiation,1,nstep,"xtime_radiation")
+    if (nstep .gt. 0) call tr_allocate(xtime_radiation,1,index_start+nstep,"xtime_radiation")
     if (allocated(xtime_rad_power)) call tr_deallocate(xtime_rad_power,"xtime_rad_power",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_rad_power,1,nstep,"xtime_rad_power")
+    if (nstep .gt. 0) call tr_allocate(xtime_rad_power,1,index_start+nstep,"xtime_rad_power")
     if (allocated(xtime_rad_cooling_power)) call tr_deallocate(xtime_rad_cooling_power,"xtime_rad_cooling_power",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_rad_cooling_power,1,nstep,"xtime_rad_cooling_power")
+    if (nstep .gt. 0) call tr_allocate(xtime_rad_cooling_power,1,index_start+nstep,"xtime_rad_cooling_power")
     if (allocated(xtime_E_ion)) call tr_deallocate(xtime_E_ion,"xtime_E_ion",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_E_ion,1,nstep,"xtime_E_ion")
+    if (nstep .gt. 0) call tr_allocate(xtime_E_ion,1,index_start+nstep,"xtime_E_ion")
     if (allocated(xtime_E_ion_power)) call tr_deallocate(xtime_E_ion_power,"xtime_E_ion_power",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_E_ion_power,1,nstep,"xtime_E_ion_power")
+    if (nstep .gt. 0) call tr_allocate(xtime_E_ion_power,1,index_start+nstep,"xtime_E_ion_power")
 
   end subroutine init_imp_adas
 

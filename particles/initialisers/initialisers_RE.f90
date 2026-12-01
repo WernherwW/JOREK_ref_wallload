@@ -215,6 +215,14 @@ subroutine basic_initialization(sim, group_num, rng, init_pdf, energy, pitch, st
 
     end do
     !$omp end parallel do 
+  type is (particle_gc_relativistic)
+    ! The sampled positions are guiding centers. Store signed parallel momentum and mu.
+    do j=1,num_part
+      if (particles(j)%i_elm <= 0) cycle
+      call sim%fields%calc_EBpsiU(sim%time, particles(j)%i_elm, particles(j)%st, particles(j)%x(3), E, B, psi, U)
+      particles(j)%p(1) = p_par(j)
+      particles(j)%p(2) = p_perp(j)**2 / (2.d0*sim%groups(group_num)%mass*norm2(B))
+    end do
   end select
 
   deallocate(p_tot)

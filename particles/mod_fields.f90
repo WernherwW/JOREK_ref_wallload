@@ -1429,7 +1429,7 @@ pure subroutine calc_EBNormBGradBCurlbDbdt(fields,time,i_elm,st,phi,E,b, &
        RZ(2),RZ(3),RZ(8),RZ(9))
 
   !> compute the electric field
-  E = -[U_RZ(1),U_RZ(2),R_inv*(U(4)+psi(5))] !< V/m
+  E = 0.d0 ! Approximate the effect of omitted collisional friction.
 
   !> compute the magnetic field (put it in variable b temporarily to save one variable)
   b = [psi_RZ(2),-psi_RZ(1),F0]*R_inv !< magnetic field T

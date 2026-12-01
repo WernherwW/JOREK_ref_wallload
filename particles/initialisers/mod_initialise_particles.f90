@@ -26,7 +26,7 @@ module mod_initialise_particles
       select case(trim(part_group_configs(j)%coupling_scheme))
 
       !> initialisation of runaway electrons
-      case('rep')
+      case ('rep', 'reg')
         call initialise_group_RE(sim, i)
       !> initialisation of energetic particles
       case ('epc', 'epp', 'epf')
@@ -66,6 +66,9 @@ module mod_initialise_particles
         select type (particles => sim%groups(group_num)%particles)
         type is (particle_kinetic_relativistic)
           particles(:)%q = -1  !> default electron charge
+          particles(:)%weight = config%num_re / config%n_particles
+        type is (particle_gc_relativistic)
+          particles(:)%q = -1
           particles(:)%weight = config%num_re / config%n_particles
         end select
 

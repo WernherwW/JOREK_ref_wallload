@@ -1992,6 +1992,9 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
 
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
   if (index_start >= 1) then
+#else
+  if (index_start >= 1 .and. use_imp_adas .and. any(nimp_bg(1:n_adas) > 0.d0)) then
+#endif
     if (allocated(xtime_radiation)) &
       call tr_deallocate(xtime_radiation,"xtime_radiation",CAT_UNKNOWN)
     call tr_allocate(xtime_radiation,1,index_start+nstep,"xtime_radiation",CAT_UNKNOWN)
@@ -2002,8 +2005,12 @@ subroutine import_hdf5_restart(node_list, element_list, filename, format_rst, er
     call HDF5_array1D_reading(file_id,xtime_rad_power,"xtime_rad_power")
     if (allocated(xtime_rad_cooling_power)) &
     call tr_deallocate(xtime_rad_cooling_power,"xtime_rad_cooling_power",CAT_UNKNOWN)
-  call tr_allocate(xtime_rad_cooling_power,1,index_start+nstep,"xtime_rad_cooling_power",CAT_UNKNOWN)
-  call HDF5_array1D_reading(file_id,xtime_rad_cooling_power,"xtime_rad_cooling_power")
+    call tr_allocate(xtime_rad_cooling_power,1,index_start+nstep,"xtime_rad_cooling_power",CAT_UNKNOWN)
+    call HDF5_array1D_reading(file_id,xtime_rad_cooling_power,"xtime_rad_cooling_power")
+  end if
+
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
+  if (index_start >= 1) then
     if (allocated(xtime_E_ion)) &
       call tr_deallocate(xtime_E_ion,"xtime_E_ion",CAT_UNKNOWN)
     call tr_allocate(xtime_E_ion,1,index_start+nstep,"xtime_E_ion",CAT_UNKNOWN)

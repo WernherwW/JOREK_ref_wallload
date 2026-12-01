@@ -460,7 +460,8 @@ Tie_min_neg = 0.5*T_min_neg
 !$omp          local_mom_par_int, local_mom_par_ext, local_mom_par_tot,                                       &
 !$omp          use_ncs, use_ics, local_Nion, local_Nrec, local_Prec, local_Prb, local_Prb_cooling,            &
 !$omp          local_aux_mom_par_int,local_aux_mom_par_ext,local_aux_mom_par_tot, n_aux_var,                  &
-!$omp          use_rep, j_Phi_idx_kin, rho_idx_kin, mom_par_idx_kin,                                   &
+!$omp          use_rep, use_rep_gc, j_Phi_idx_kin, M_r_idx_kin, M_z_idx_kin,                                    &
+!$omp          rho_idx_kin, mom_par_idx_kin,                                                                  &
 !$omp          local_pn_e, local_pn_i, local_pn,                                                              &
 #ifdef WITH_TiTe
 !$omp           E_Te_idx_kin, E_Ti_idx_kin,                                                                   &
@@ -754,8 +755,15 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         ! Live diagnostics receive the particle feedback; legacy postprocessing may omit it.
         aux_jre = 0.d0
         if (present(aux_node_list)) then
-          if (use_rep .and. j_Phi_idx_kin > 0 .and. j_Phi_idx_kin <= n_aux_var) then
+          if ((use_rep .or. use_rep_gc) .and. j_Phi_idx_kin > 0 .and. j_Phi_idx_kin <= n_aux_var) then
             aux_jre = eq_aux_g(mp,j_Phi_idx_kin,ms,mt)
+            ! Match model 600's GC current, including the toroidal magnetization curl.
+            if (use_rep_gc .and. &
+                min(M_r_idx_kin, M_z_idx_kin) > 0 .and. max(M_r_idx_kin, M_z_idx_kin) <= n_aux_var) then
+              aux_jre = aux_jre &
+                + (-y_t(mp,ms,mt)*eq_aux_s(mp,M_z_idx_kin,ms,mt) + y_s(mp,ms,mt)*eq_aux_t(mp,M_z_idx_kin,ms,mt) &
+                   -x_t(mp,ms,mt)*eq_aux_s(mp,M_r_idx_kin,ms,mt) + x_s(mp,ms,mt)*eq_aux_t(mp,M_r_idx_kin,ms,mt))/xjac
+            endif
           endif
         endif
         ps0    = eq_g(mp,var_psi,ms,mt)
