@@ -4,7 +4,7 @@ module mod_impurity
 
   contains 
 
-  subroutine init_imp_adas(my_id, initialize_history)
+  subroutine init_imp_adas(my_id, preserve_history)
 
     use phys_module
     use mod_openadas
@@ -13,9 +13,10 @@ module mod_impurity
 
     implicit none
 
-    logical, intent(in), optional :: initialize_history
     integer, intent(in) :: my_id
-    integer             :: i
+    logical, optional, intent(in) :: preserve_history
+    integer             :: i, history_size
+    logical             :: reset_history
 
     character(len=512)  :: adas_suffix     !The suffix of adas data file to be read
 
@@ -35,7 +36,7 @@ module mod_impurity
     end if
 
     allocate (imp_cor(n_adas))  !< Dynamically allocate memeries for adas data
-    if (any(nimp_bg(1:n_adas) > 0.d0) .or. with_impurities) then
+    if (nimp_bg(1) .gt. 0 .or. with_impurities) then
       do i=1, n_adas
         select case ( trim(imp_type(i)) )
           case('C')
@@ -48,12 +49,16 @@ module mod_impurity
             adas_suffix = '89_ar'
           case('Ne')
             adas_suffix = '96_ne'
+          case('O')
+            adas_suffix = '96_o'
           case('W')
             adas_suffix = '50_w'
           case('Be')
             adas_suffix = '96_be'
           case('N')
-            adas_suffix = '96_n'	  
+            adas_suffix = '96_n'
+          case('Ni')
+            adas_suffix = '89_ni'          
           case default
             write(*,*) "Unrecognized species", trim(imp_type(i)), ", terminating."
             adas_suffix = 'none'
@@ -72,23 +77,70 @@ module mod_impurity
       end do
     end if
 
-    ! ADAS tables may be initialized after restart histories have been read.
-    if (present(initialize_history)) then
-      if (.not. initialize_history) return
-    end if
+    reset_history = .true.
+    history_size = nstep
+    if (present(preserve_history)) then
+      reset_history = .not. preserve_history
+      if (preserve_history) history_size = index_start + nstep
+    endif
 
-    if (allocated(xtime_radiation)) call tr_deallocate(xtime_radiation,"xtime_radiation",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_radiation,1,index_start+nstep,"xtime_radiation")
-    if (allocated(xtime_rad_power)) call tr_deallocate(xtime_rad_power,"xtime_rad_power",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_rad_power,1,index_start+nstep,"xtime_rad_power")
-    if (allocated(xtime_rad_cooling_power)) call tr_deallocate(xtime_rad_cooling_power,"xtime_rad_cooling_power",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_rad_cooling_power,1,index_start+nstep,"xtime_rad_cooling_power")
-    if (allocated(xtime_E_ion)) call tr_deallocate(xtime_E_ion,"xtime_E_ion",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_E_ion,1,index_start+nstep,"xtime_E_ion")
-    if (allocated(xtime_E_ion_power)) call tr_deallocate(xtime_E_ion_power,"xtime_E_ion_power",CAT_GRID)
-    if (nstep .gt. 0) call tr_allocate(xtime_E_ion_power,1,index_start+nstep,"xtime_E_ion_power")
+    if (reset_history .and. allocated(xtime_radiation)) call tr_deallocate(xtime_radiation,"xtime_radiation",CAT_GRID)
+    if (history_size > 0 .and. .not. allocated(xtime_radiation)) call tr_allocate(xtime_radiation,1,history_size,"xtime_radiation")
+    if (reset_history .and. allocated(xtime_rad_cooling_power)) call tr_deallocate(xtime_rad_cooling_power,"xtime_rad_cooling_power",CAT_GRID)
+    if (history_size > 0 .and. .not. allocated(xtime_rad_cooling_power)) call tr_allocate(xtime_rad_cooling_power,1,history_size,"xtime_rad_cooling_power")
+    if (reset_history .and. allocated(xtime_E_ion)) call tr_deallocate(xtime_E_ion,"xtime_E_ion",CAT_GRID)
+    if (history_size > 0 .and. .not. allocated(xtime_E_ion)) call tr_allocate(xtime_E_ion,1,history_size,"xtime_E_ion")
+    if (reset_history .and. allocated(xtime_E_ion_power)) call tr_deallocate(xtime_E_ion_power,"xtime_E_ion_power",CAT_GRID)
+    if (history_size > 0 .and. .not. allocated(xtime_E_ion_power)) call tr_allocate(xtime_E_ion_power,1,history_size,"xtime_E_ion_power")
 
   end subroutine init_imp_adas
+
+  pure real*8 function nimp_bg_density(i_imp, Psi_N)
+
+    use phys_module
+
+    implicit none
+
+    integer, intent(in) :: i_imp        !< Index of impurity
+    real*8, intent(in)  :: Psi_N        !< Psi_N coordinate to sample
+    real*8              :: rho_imp      !< Impurity density
+    real*8              :: aux1, aux2
+    integer             :: left, mid, right
+    real*8              :: leftvalue, rightvalue
+
+    if  ( .not. num_nimp_bg .or. nimp_bg_profile_type(i_imp) == 0 ) then
+      ! Previous behavior, uniform density
+      nimp_bg_density = nimp_bg(i_imp)
+    else
+      ! New non uniform from numerical profile
+      left  = 1
+      right = num_nimp_bg_len
+      do
+        if ( right == left + 1 ) exit
+        mid = (left + right) / 2
+        if ( num_nimp_bg_x(mid) >= Psi_N ) then
+          right = mid
+        else
+          left = mid
+        end if
+      end do
+      aux1 = (Psi_N - num_nimp_bg_x(left)) / (num_nimp_bg_x(right) - num_nimp_bg_x(left))
+      aux2 = (1. - aux1)
+
+      ! Unknown profile type is handled in initialise_parameters
+      if ( nimp_bg_profile_type(i_imp) == 1 ) then
+        leftvalue = num_nimp_bg_prof1(left)
+        rightvalue = num_nimp_bg_prof1(right)
+      else if ( nimp_bg_profile_type(i_imp) == 2 ) then
+        leftvalue = num_nimp_bg_prof2(left)
+        rightvalue = num_nimp_bg_prof2(right)
+      end if
+      
+      ! Convert from normalized [0, 1] density to m^-3
+      nimp_bg_density = (leftvalue * aux2 + rightvalue * aux1) * nimp_bg(i_imp)
+    end if
+
+  end function nimp_bg_density
 
   subroutine radiation_function(ad,cor, density, temperature, Lrad, dLrad_dTe, dLrad_dNe)
 

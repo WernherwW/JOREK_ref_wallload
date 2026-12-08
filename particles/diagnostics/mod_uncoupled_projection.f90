@@ -115,11 +115,9 @@ contains
     end if
 
     ! reinitialise the storage node_list to ensure all projections fit
+    this%node_list%n_values = n_rhs_f+n_rhs
     do i=1, this%node_list%n_nodes
       call init_node(this%node_list%node(i), n_rhs_f+n_rhs)
-      ! The solution update reads the previous nodal values to compute deltas.
-      this%node_list%node(i)%values = 0.d0
-      this%node_list%node(i)%deltas = 0.d0
     enddo
 
     n_tor_local = this%n_tor_local
@@ -245,8 +243,6 @@ contains
     
       allocate(y_tmp(n_loc_n*(n_tor+1)))            ! allocate only on my_id=0???
 
-      ! The last harmonic group can be smaller than m_mpi. Integer division
-      ! of n_mpi by m_mpi then undercounts the masters communicator.
       call MPI_COMM_SIZE(this%mpi_comm_master, n_masters, ierr)
       allocate(recv_counts(n_masters))
       allocate(recv_disp(n_masters))
@@ -934,7 +930,7 @@ contains
           psi_y = (- x_t(ms,mt) * psi_s(ms,mt) + x_s(ms,mt) * psi_t(ms,mt)) / xjac
 
           BB2 = 1.d0
-          if (filter_parallel_n0 .gt. 0.d0) BB2 = (F0*F0 + psi_x * psi_x + psi_y * psi_y )/x_g(ms,mt)
+          if (filter_parallel_n0 .gt. 0.d0) BB2 = (F0*F0 + psi_x * psi_x + psi_y * psi_y )/x_g(ms,mt)**2
 
           area   = area   + xjac * wst
           volume = volume + TWOPI * x_g(ms,mt) * xjac * wst

@@ -39,13 +39,13 @@ use mod_edge_elements, only: edge_elements
 use mod_atomic_coeff_deuterium, only: ad_deuterium 
 use data_structure, only: type_bnd_element_list, type_bnd_node_list 
 use mod_boundary,   only: boundary_from_grid
-use mod_initialise_particles
+use mod_particle_group_init
 use equil_info
 use mod_output_file_routines, only: write_to_outputfile
 use mod_neutral_density, only: get_neutral_density
 use mod_impurity,        only: init_imp_adas
 
-use phys_module, only: index_now, xtime_radiation
+use phys_module, only: index_now
 use phys_module, only: tstep,tstep_n,restart_particles, restart, t_start, nout
 use phys_module, only: CENTRAL_MASS, CENTRAL_DENSITY, xcase, xpoint
 use phys_module, only: n_part_groups, n_aux_var, n_valves_max
@@ -54,7 +54,7 @@ use phys_module, only: deuterium_adas,sqrt_mu0_over_rho0
 use phys_module, only: filter_perp, filter_hyper, filter_par, filter_perp_n0, filter_hyper_n0, filter_par_n0
 use phys_module, only: apply_dirichlet_proj, part_group_configs, init_particles_only
 use phys_module, only: use_manual_random_seed, manual_seed
-use phys_module, only: use_imp_adas, nimp_bg, n_adas
+use phys_module, only: use_imp_adas, nimp_bg 
 
 use mod_particle_group_id, only: matching_part_config_indices
 
@@ -83,6 +83,7 @@ integer   :: n_reflect
 integer   :: i, j, istep_inner_loop, group_num, config_num, valve_num, n_lcm_blocks, inner_stepsize
 integer   :: seed, i_rng, n_stream
 logical   :: last_step !< whether it is the last step of the inner particle loop
+logical   :: puff_from_namelist, puff_from_file
 
 !> For keeping track of groups requiring specific physics (e.g. wall actions, recombination, puffing...)
 integer   :: n_wall_act_groups = 0
@@ -150,16 +151,14 @@ endif ! (restart_particles)
 
 
 ! Read Open ADAS data for plasma fluid
-! The field reader has already imported histories on rank 0. Preserve them;
-! initialize storage on other ranks and for restarts without history.
 if (deuterium_adas) ad_deuterium =  read_adf11(sim%my_id,'96_h') !< move to core (jorek2_main for particles)
 
 #if (defined WITH_Impurities)
   ! --- Read ADAS data and generate coronal equilibrium if needed
-  call init_imp_adas(sim%my_id, initialize_history=(sim%my_id /= 0 .or. .not. allocated(xtime_radiation)))
+  call init_imp_adas(sim%my_id, preserve_history=(sim%my_id == 0))
 #else
-  if (use_imp_adas .and. any(nimp_bg(1:n_adas) > 0.d0)) then
-    call init_imp_adas(sim%my_id, initialize_history=(sim%my_id /= 0 .or. .not. allocated(xtime_radiation)))
+  if (use_imp_adas .and. (nimp_bg(1) > 0.d0)) then
+    call init_imp_adas(sim%my_id, preserve_history=(sim%my_id == 0))
   endif
 #endif
 
@@ -209,7 +208,10 @@ do group_num=1, n_part_groups
   if (sim%groups(group_num)%use_kin_puffing) then
     do valve_num=1, n_valves_max
       !> check for the puff_ctrl objects that have been set
-      if ((part_group_configs(config_num)%puff_ctrl(valve_num)%rates(1) > 0) .OR. (part_group_configs(config_num)%puff_ctrl(valve_num)%times(1) >= 0)) then
+      
+      puff_from_namelist = count(part_group_configs(group_num)%puff_ctrl(valve_num)%rates /= -1) + count(part_group_configs(group_num)%puff_ctrl(valve_num)%times /= -1) > 0
+      puff_from_file = trim(part_group_configs(group_num)%puff_ctrl(valve_num)%from_file) /= "none"
+      if (puff_from_namelist .or. puff_from_file) then
         puff_counter = puff_counter + 1   ! increase the number of puffing events required per fluid time step
         puff_actions(puff_counter) = particle_puffing(sim, group_num, valve_num, seed=seed)  
       endif

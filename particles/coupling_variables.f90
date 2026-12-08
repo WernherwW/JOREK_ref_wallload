@@ -54,7 +54,7 @@ module coupling_variables
   character(len=var_name_len), dimension(6) :: rep_gc_var_names = [character(len=var_name_len) :: &
     "P_par",    & !> parallel component of dynamic pressure tensor
     "P_perp",   & !> perpendicular component of dynamic pressure tensor
-    "j_Phi",     & !> Phi compoment of guiding center current  
+    "j_Phi",     & !> Phi compoment of guiding center current
     "M_r",   & !> r compoment of magnezation current
     "M_z",   &!> z compoment of magnezation current
     "M_phi"  &!> phi compoment of magnezation current

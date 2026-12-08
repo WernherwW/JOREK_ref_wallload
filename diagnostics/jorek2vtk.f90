@@ -18,7 +18,7 @@ use mod_plasma_functions
 use mod_vtk
 use mod_interp
 use mod_poloidal_currents
-use mod_impurity, only: init_imp_adas, radiation_function, radiation_function_linear
+use mod_impurity, only: init_imp_adas, radiation_function, radiation_function_linear, nimp_bg_density
 use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
 use mod_openadas , only : read_adf11
 use mod_atomic_coeff_deuterium, only : ad_deuterium , atomic_coeff_deuterium
@@ -35,6 +35,7 @@ type (type_bnd_node_list),    pointer :: bnd_node_list
 
 integer               :: nnoel, nnos, nel, nsub, inode, ielm, n_scalars, n_vectors
 real*4,allocatable    :: currdens(:), xyz (:,:), scalars(:,:), vectors(:,:,:)
+real*8,allocatable    :: psi_norm_node(:)  ! per-node psi_norm needed for background radiation, cannot use scalars since psi_norm is not always defined.
 real*4                :: time_vtk
 integer,allocatable   :: ien (:,:)
 integer, parameter    :: ivtk = 22 ! an arbitrary unit number for the VTK output file
@@ -116,7 +117,7 @@ real*8                :: Te_eV, ne_SI, Lrad_imp, r_imp_bg
 real*8                :: Te_corr_eV, coef_rad_1, Sion_T, eta_Sp, ksi_ion_norm, LradDcont_T
 real*8                :: LradDcont_corr, dLradDcont_dT_corr
 real*8                :: LradDrays_T, coef_ion_1, coef_ion_2, coef_ion_3, S_ion_puiss
-real*8                :: r0_real8, rn0_real8, lnA
+real*8                :: r0_real8, rn0_real8, lnA, r0_tmp
 real*8                :: T0_corr, r0_corr, rn0_corr, ne_JOREK, T_or_Te, T_or_Te_corr, T_or_Te_0 
 integer               :: i_imp, offset_bgimp, i_bg     ! Loop for more than one background impurity
 integer               :: i_proj
@@ -311,7 +312,7 @@ if ( SI_units ) then
 #else
    variable_names_si(var_u)='u_m/s       '
    variable_names_si(var_zj)='j_MA/m2     '
-   variable_names_si(var_rho)='ne20_m-3    '
+   if (with_rho) variable_names_si(var_rho)='ne20_m-3    '
    if (with_TiTe) then
       variable_names_si(var_Ti)='Ti_keV      '
       variable_names_si(var_Te)='Te_keV      '
@@ -502,6 +503,7 @@ call init_chi_basis
 
 nnos = nsub*nsub*element_list%n_elements
 allocate(currdens(nnos),xyz(3,nnos),scalars(nnos,1:n_scalars),vectors(nnos,3,1:n_vectors))
+allocate(psi_norm_node(nnos))
 currdens = 0.
 
 nnoel = 4
@@ -601,7 +603,12 @@ do i=1,element_list%n_elements
         call interp(node_list,element_list,i,var_u,  i_tor,s,t,U0, U0_s, U0_t, U0_st, U0_ss, U0_tt)
         call interp(node_list,element_list,i,var_zj, i_tor,s,t,ZJ0,ZJ0_s,ZJ0_t,ZJ0_st,ZJ0_ss,ZJ0_tt)
         call interp(node_list,element_list,i,var_w,  i_tor,s,t,W0, W0_s, W0_t, W0_st, W0_ss, W0_tt)
-        call interp(node_list,element_list,i,var_rho,i_tor,s,t,ZN0,ZN0_s,ZN0_t,ZN0_st,ZN0_ss,ZN0_tt)
+        if (with_rho) then
+          call interp(node_list,element_list,i,var_rho,i_tor,s,t,ZN0,ZN0_s,ZN0_t,ZN0_st,ZN0_ss,ZN0_tt)
+        else
+          ZN0=0.d0; ZN0_s=0.d0; ZN0_t=0.d0; ZN0_st=0.d0; ZN0_ss=0.d0; ZN0_tt=0.d0
+          if (i_tor==1) ZN0 = 1.d0
+        endif
 
         if (with_Vpar) then
           call interp(node_list,element_list,i,var_Vpar,i_tor,s,t,V0,V0_s,V0_t,V0_st,V0_ss,V0_tt)
@@ -755,7 +762,12 @@ do i=1,element_list%n_elements
           call interp(node_list,element_list,i,var_u,  i_tor,s,t,U,U_s,U_t,U_st,U_ss,U_tt)
           call interp(node_list,element_list,i,var_zj, i_tor,s,t,ZJ,ZJ_s,ZJ_t,ZJ_st,ZJ_ss,ZJ_tt)
           call interp(node_list,element_list,i,var_w,  i_tor,s,t,W,W_s,W_t,W_st,W_ss,W_tt)
-          call interp(node_list,element_list,i,var_rho,i_tor,s,t,RHO,RHO_s,RHO_t,RHO_st,RHO_ss,RHO_tt)
+          if (with_rho) then
+            call interp(node_list,element_list,i,var_rho,i_tor,s,t,RHO,RHO_s,RHO_t,RHO_st,RHO_ss,RHO_tt)
+          else
+            RHO=0.d0; RHO_s=0.d0; RHO_t=0.d0; RHO_st=0.d0; RHO_ss=0.d0; RHO_tt=0.d0
+            if (i_tor==1) RHO = 1.d0
+          endif
           if (with_TiTe) then
              call interp(node_list,element_list,i,var_Ti,i_tor,s,t,Ti,Ti_s,Ti_t,Ti_st,Ti_ss,Ti_tt)
              call interp(node_list,element_list,i,var_Te,i_tor,s,t,Te,Te_s,Te_t,Te_st,Te_ss,Te_tt)
@@ -1050,6 +1062,7 @@ do i=1,element_list%n_elements
           endif ! grad_psi
         endif ! include_fluxes
 
+        psi_norm_node(inode) = psi_norm  ! store per node for later background-radiation loops
         if (include_psi_norm) then
           scalars(inode,i_psin) = psi_norm
         endif
@@ -1113,7 +1126,12 @@ do i=1,element_list%n_elements
           call interp(node_list,element_list,i,var_u,  i_tor,s,t,U  ,U_s,  U_t,  U_st,  U_ss,  U_tt)
           call interp(node_list,element_list,i,var_zj, i_tor,s,t,ZJ ,ZJ_s, ZJ_t, ZJ_st, ZJ_ss, ZJ_tt)
           call interp(node_list,element_list,i,var_w,  i_tor,s,t,W  ,W_s,  W_t,  W_st,  W_ss,  W_tt)
-          call interp(node_list,element_list,i,var_rho,i_tor,s,t,RHO,RHO_s,RHO_t,RHO_st,RHO_ss,RHO_tt)
+          if (with_rho) then
+            call interp(node_list,element_list,i,var_rho,i_tor,s,t,RHO,RHO_s,RHO_t,RHO_st,RHO_ss,RHO_tt)
+          else
+            RHO=0.d0; RHO_s=0.d0; RHO_t=0.d0; RHO_st=0.d0; RHO_ss=0.d0; RHO_tt=0.d0;
+            if (i_tor==1) RHO=1.d0
+          endif
           if (with_TiTe) then
              call interp(node_list,element_list,i,var_Ti,i_tor,s,t,Ti,Ti_s,Ti_t,Ti_st,Ti_ss,Ti_tt)
              call interp(node_list,element_list,i,var_Te,i_tor,s,t,Te,Te_s,Te_t,Te_st,Te_ss,Te_tt)
@@ -1352,6 +1370,7 @@ do i=1,element_list%n_elements
           vectors(inode,:, i_vec_Jpol) =  (/ Jpol_R, Jpol_Z, 0.d0 /)
         endif
         
+        psi_norm_node(inode) = psi_norm  ! store per node for later background-radiation loops
         if (include_psi_norm) then
            scalars(inode,i_psin) = psi_norm
         endif
@@ -1418,7 +1437,11 @@ enddo  ! n_elements
   if (deuterium_adas)  ad_deuterium =  read_adf11(0,'96_h',trim(adas_dir)) !< for both include_radiation and include_neutral_dens
   if (include_radiation) then
     do i=1,nnos
-      r0_real8  = scalars(i,var_rho)
+      if (with_rho) then
+        r0_real8  = scalars(i,var_rho)
+      else
+        r0_real8  = 1.d0
+      endif
       if ( with_TiTe ) then
         T_real8 = scalars(i,var_Te)
         Te_corr_eV = corr_neg_temp(T_real8*2.d0)/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
@@ -1443,6 +1466,11 @@ enddo  ! n_elements
 
       ksi_ion_norm = ksi_ion * central_density * 1.d20
       rn0_real8 = scalars(i,var_rhon)
+      if (with_rho) then
+        r0_real8  = scalars(i,var_rho)
+      else 
+        r0_real8  = 1.d0
+      endif
 
       if ( with_TiTe ) then
         call atomic_coeff_deuterium(T_real8, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, &
@@ -1455,9 +1483,9 @@ enddo  ! n_elements
       call coulomb_log_ei(T_or_Te, T_or_Te_corr, rho, corr_neg_dens1(rho), 0.0, 0.0, 0.0, lnA)
       call resistivity(eta, T_or_Te, T_or_Te_corr, T_max_eta, T_or_Te_0, 1.d0, lnA, eta_Sp)           
 
-      scalars(i,ineu(1)) = ksi_ion_norm * scalars(i,var_rho) * scalars(i,var_rhon) * Sion_T
-      scalars(i,ineu(2)) = scalars(i,var_rho) * scalars(i,var_rhon) * LradDrays_T
-      scalars(i,ineu(3)) = LradDcont_T * scalars(i,var_rho)**2.d0                           !< outputs radiation power (i.e. what a bolometer would measure), rather than the radiative cooling
+      scalars(i,ineu(1)) = ksi_ion_norm * r0_real8 * scalars(i,var_rhon) * Sion_T
+      scalars(i,ineu(2)) = r0_real8 * scalars(i,var_rhon) * LradDrays_T
+      scalars(i,ineu(3)) = LradDcont_T * r0_real8**2.d0
 #ifdef fullmhd
       scalars(i,ineu(4)) = 0.d0   ! NEEDS BE CALCULATED FOR FULL MHD ELESEWHERE! 
 #else /* not fullmhd */ 
@@ -1476,7 +1504,7 @@ enddo  ! n_elements
       if (use_imp_adas) then  ! use open adas by default
         frad_bg = 0. 
         do i_imp =1, n_adas
-          r_imp_bg = nimp_bg(i_imp) / (1.d20 * central_density)  ! Background impurity density in JU 
+          r_imp_bg = nimp_bg_density(i_imp, psi_norm_node(i)) / (1.d20 * central_density)  ! Background impurity density in JU 
           if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
             Lrad_imp = 0.0
             call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),    & 
@@ -1485,7 +1513,7 @@ enddo  ! n_elements
             Lrad_imp = 0.
           end if
           frad_bg = frad_bg + r_imp_bg * Lrad_imp
-          scalars(i,iibg(i_imp)) = r_imp_bg * Lrad_imp * scalars(i,var_rho)
+          scalars(i,iibg(i_imp)) = r_imp_bg * Lrad_imp * r0_corr
         end do
       else
         if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
@@ -1502,7 +1530,7 @@ enddo  ! n_elements
       end if   
 
 
-      scalars(i,ibg_tot) = scalars(i,var_rho) * frad_bg
+      scalars(i,ibg_tot) = r0_corr * frad_bg
    
     enddo
   endif
@@ -1545,8 +1573,12 @@ enddo  ! n_elements
        T_or_Te_corr = corr_neg_temp(T_real8)
        T_or_Te_0    = T_0
      endif
-     
-     r0_real8 = scalars(i,var_rho)
+
+     if (with_rho) then
+       r0_real8 = scalars(i,var_rho)
+     else 
+       r0_real8 = 1.d0
+     endif
      rimp0_real8 = scalars(i,var_rhoimp)
 
      r0_corr = corr_neg_dens(r0_real8)
@@ -1636,7 +1668,7 @@ enddo  ! n_elements
 
      frad_bg = 0.
      do i_imp =1, n_adas
-       r_imp_bg = nimp_bg(i_imp) / (1.d20 * central_density)  ! Background impurity density in JU     
+       r_imp_bg = nimp_bg_density(i_imp, psi_norm_node(i)) / (1.d20 * central_density)  ! Background impurity density in JU     
        if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
          Lrad_imp = 0.0
          call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),    & 
@@ -1664,7 +1696,11 @@ enddo  ! n_elements
 
     do i=1,nnos
 
-      r0_real8  = scalars(i,var_rho)
+      if (with_rho) then
+        r0_real8  = scalars(i,var_rho)
+      else 
+        r0_real8  = 1.d0
+      endif
       rn0_real8 = scalars(i,var_rhon) 
 
       if ( with_TiTe ) then
@@ -1759,7 +1795,12 @@ if (SI_units) then
       scalars(i,var_zj) = currdens(i) / MU_zero * 1.e-6
     endif
     !============================================density in 1e20m-3
-    scalars(i,var_rho) = scalars(i,var_rho) * central_density
+    if (with_rho) then
+      scalars(i,var_rho)  = scalars(i,var_rho) * central_density
+      r0_tmp = scalars(i,var_rho)
+    else
+      r0_tmp = central_density
+    endif
     if (with_impurities) then
       scalars(i,i_ne)    = scalars(i,i_ne) * central_density
     end if
@@ -1820,7 +1861,8 @@ if (SI_units) then
 
 #if (!defined WITH_Impurities)
     if (include_radiation) then
-      r0_real8  = scalars(i,var_rho)/central_density ! Back to JOREK unit for calling atomic_coeff_deuterium
+      
+      r0_real8  = r0_tmp/central_density ! Back to JOREK unit for calling atomic_coeff_deuterium
       if ( with_TiTe ) then
         T_real8 = scalars(i,var_Te)*1.e3*EL_CHG*MU_zero*(central_density * 1.d20) ! T_real8 back to JOREK units
         Te_corr_eV = corr_neg_temp(T_real8*2.d0)/(2.d0*EL_CHG*MU_ZERO*central_density*1.d20)
@@ -1836,7 +1878,7 @@ if (SI_units) then
       coef_rad_1 = (gamma-1.d0)*MU_ZERO**1.5d0*(central_mass*ATOMIC_MASS_UNIT)**0.5d0*(central_density*1.d20)**2.5d0
 
       ksi_ion_norm = ksi_ion * central_density * 1.d20
-      rn0_real8 = scalars(i,8)/central_density
+      rn0_real8 = scalars(i,var_rhon)/central_density
 
       if ( with_TiTe ) then
         call atomic_coeff_deuterium(T_real8, Sion_T, dSion_dT, Srec_T, dSrec_dT, LradDcont_T, dLradDcont_dT, &
@@ -1849,11 +1891,11 @@ if (SI_units) then
       eta_Sp = 1.65d-9*17*(1.d-3*Te_corr_eV)**(-1.5d0)
   
       scalars(i,ineu(1)) = ksi_ion_norm* (1.5d0)/(MU_zero*central_density*1.d20)      &
-                                          * scalars(i,var_rho) * 1.d20 * scalars(i,var_rhon) * 1.d20 * Sion_T / coef_ion_1
+                                          * r0_tmp * 1.d20 * scalars(i,var_rhon) * 1.d20 * Sion_T / coef_ion_1
 
-      scalars(i,ineu(2)) = scalars(i,var_rho)* 1.d20 * scalars(i,var_rhon) * 1.d20 * LradDrays_T/ coef_rad_1
+      scalars(i,ineu(2)) = r0_tmp* 1.d20 * scalars(i,var_rhon) * 1.d20 * LradDrays_T/ coef_rad_1
 
-      scalars(i,ineu(3)) = LradDcont_T * (scalars(i,var_rho)*1.d20)**2.d0 / coef_rad_1  !< outputs radiation power (i.e. what a bolometer would measure), rather than the radiative cooling
+      scalars(i,ineu(3)) = LradDcont_T * (r0_tmp*1.d20)**2.d0 / coef_rad_1  !< outputs radiation power (i.e. what a bolometer would measure), rather than the radiative cooling
 
       scalars(i,ineu(4)) = eta_Sp * (1.d6*scalars(i,var_zj))**2.d0
 #endif /* WITH_Neutrals but not WITH_Impurities */
@@ -1867,15 +1909,15 @@ if (SI_units) then
         ! Use radiation coefficients from ADAS
         frad_bg = 0. 
         do i_imp =1, n_adas  
-          if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. nimp_bg(i_imp) > 0) then
+          if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. nimp_bg_density(i_imp, psi_norm_node(i)) > 0) then
             Lrad_imp = 0.0
             call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),    & 
                                            log10(Te_corr_eV*EL_CHG/K_BOLTZ),.false.,Lrad_imp) 
           else     
             Lrad_imp = 0.
           end if
-          scalars(i,iibg(i_imp)) = 1.d20 * scalars(i,var_rho) * nimp_bg(i_imp) * Lrad_imp 
-          frad_bg = frad_bg + nimp_bg(i_imp) * Lrad_imp
+          scalars(i,iibg(i_imp)) = 1.d20 * r0_tmp * nimp_bg_density(i_imp, psi_norm_node(i)) * Lrad_imp 
+          frad_bg = frad_bg + nimp_bg_density(i_imp, psi_norm_node(i)) * Lrad_imp
         end do
       else
         if ( trim(imp_type(1)) == 'Ar' ) then ! Hard-coded fitting exists for argon
@@ -1888,7 +1930,7 @@ if (SI_units) then
           stop
         end if
       end if
-      scalars(i,ibg_tot) = scalars(i,var_rho)*1.d20 * frad_bg
+      scalars(i,ibg_tot) = r0_tmp*1.d20 * frad_bg
     endif
 #endif /*(.not. with_Impurities)*/
 

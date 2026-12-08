@@ -127,14 +127,14 @@ contains
     endif
     !> reg specific projections
     if (part_group%coupling_scheme == 'reg') then
-      feedback_rhs = feedback_rhs / real(nstep_part_adj,8) 
+      feedback_rhs = feedback_rhs / real(nstep_part_adj,8)
       jorek_feedback%rhs(:,:,:,:,P_par_idx_kin)   = jorek_feedback%rhs(:,:,:,:,P_par_idx_kin)   + feedback_rhs(:,:,:,:,P_par_idx_kin)
       jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin)  = jorek_feedback%rhs(:,:,:,:,P_perp_idx_kin)  + feedback_rhs(:,:,:,:,P_perp_idx_kin)
       jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin)   = jorek_feedback%rhs(:,:,:,:,j_Phi_idx_kin)   + feedback_rhs(:,:,:,:,j_Phi_idx_kin)
       jorek_feedback%rhs(:,:,:,:,M_r_idx_kin)   = jorek_feedback%rhs(:,:,:,:,M_r_idx_kin)   + feedback_rhs(:,:,:,:,M_r_idx_kin)
       jorek_feedback%rhs(:,:,:,:,M_z_idx_kin)  = jorek_feedback%rhs(:,:,:,:,M_z_idx_kin)  + feedback_rhs(:,:,:,:,M_z_idx_kin)
       jorek_feedback%rhs(:,:,:,:,M_phi_idx_kin)   = jorek_feedback%rhs(:,:,:,:,M_phi_idx_kin)   + feedback_rhs(:,:,:,:,M_phi_idx_kin)
- 
+
     endif
     !> epf specific projection
     if (part_group%coupling_scheme == 'epf') then
@@ -305,7 +305,7 @@ contains
     n_lost = 0
 
     select type (particles => sim%groups(group_num)%particles)
-    type is (particle_gc_relativistic)	
+    type is (particle_gc_relativistic)
       !$omp parallel do default(none) &
       !$omp schedule(runtime)         &
       !$omp private(j, k, m, n, HZ, HH, HH_s, HH_t, E, B, psi, U,  &
@@ -314,7 +314,7 @@ contains
       !$omp curlb,dbdt,kappa, V_EB,V_GD,V_CD,miu,v_p ) &
       !$omp shared (nstep_part_adj, tstep_part_adj, sim, group_num, rho_norm, &
       !$omp P_par_idx_kin, P_perp_idx_kin, j_phi_idx_kin,M_r_idx_kin,M_z_idx_kin,M_phi_idx_kin) &
-      !$omp reduction(+:feedback_rhs)    
+      !$omp reduction(+:feedback_rhs)
     do j=1,size(particles,1)
 
         do k=1,nstep_part_adj
@@ -324,10 +324,10 @@ contains
             call mode_moivre(particles(j)%x(3), HZ)
             R_inv = 1.d0/sim%groups(group_num)%particles(j)%x(1)
 
-            call sim%fields%calc_Qin(sim%time, sim%groups(group_num)%particles(j)%i_elm, sim%groups(group_num)%particles(j)%st, &              
+            call sim%fields%calc_Qin(sim%time, sim%groups(group_num)%particles(j)%i_elm, sim%groups(group_num)%particles(j)%st, &
             sim%groups(group_num)%particles(j)%x(3), A, dA, B, dB, Bnorm, dBnorm, Bn, dBn, E)
 
-            call sim%fields%calc_EBNormBGradBCurlbDbdt(sim%time, sim%groups(group_num)%particles(j)%i_elm, sim%groups(group_num)%particles(j)%st, &              
+            call sim%fields%calc_EBNormBGradBCurlbDbdt(sim%time, sim%groups(group_num)%particles(j)%i_elm, sim%groups(group_num)%particles(j)%st, &
             sim%groups(group_num)%particles(j)%x(3),E,b_, Bn,dBn,curlb,dbdt)
 
             gamma_m = sqrt(MASS_ELECTRON**2 + (particles(j)%p(1)**2+Bn * particles(j)%p(2) * 2.d0 * sim%groups(group_num)%mass)*ATOMIC_MASS_UNIT**2/SPEED_OF_LIGHT**2)
@@ -337,9 +337,9 @@ contains
             if(1 .eq. 1) then
               V_EB = cross_product(E,B) / Bn**2
               V_GD = -cross_product(B,dBn)* particles(j)%p(2) * 2.d0 * sim%groups(group_num)%mass * ATOMIC_MASS_UNIT**2 / (Bn**2 * 2.d0 *EL_CHG * gamma_m)
-        
+
               kappa(1) = b_(1) * dBnorm(1,1) + b_(2) * dBnorm(1,2) + b_(3) * dBnorm(1,3) *R_inv - b_(3)**2 * R_inv
-              kappa(2) = b_(1) * dBnorm(2,1) + b_(2) * dBnorm(2,2) + b_(3) * dBnorm(2,3) *R_inv 
+              kappa(2) = b_(1) * dBnorm(2,1) + b_(2) * dBnorm(2,2) + b_(3) * dBnorm(2,3) *R_inv
               kappa(3) = b_(1) * dBnorm(3,1) + b_(2) * dBnorm(3,2) + b_(3) * dBnorm(3,3) *R_inv + b_(1)* b_(3) * R_inv
               V_CD = cross_product(kappa,B) * particles(j)%p(1)**2* ATOMIC_MASS_UNIT**2 / (Bn**2  *EL_CHG * gamma_m)
 
@@ -361,7 +361,7 @@ contains
                 !v_jZ  = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
                 !          * (V_EB(2) + V_GD(2) +V_CD(2)) *EL_CHG
                 v_jPhi  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
-                         * real(particles(j)%q, 8) * EL_CHG * (V_EB(3) + V_GD(3) +V_CD(3)+v_par(3))* particles(j)%x(1) * MU_ZERO      
+                         * real(particles(j)%q, 8) * EL_CHG * (V_EB(3) + V_GD(3) +V_CD(3)+v_par(3))* particles(j)%x(1) * MU_ZERO
                 miu_r  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
                           * (miu(1))* MU_ZERO * particles(j)%x(1)
                 miu_z  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
@@ -372,21 +372,21 @@ contains
                             * (Bn * particles(j)%p(2) *  sim%groups(group_num)%mass*ATOMIC_MASS_UNIT**2/gamma_m)* MU_ZERO
                 presure_par = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
                             * (particles(j)%p(1)**2/gamma_m*ATOMIC_MASS_UNIT**2)* MU_ZERO
-      
-      
+
+
                 do i_tor = 1,n_tor
 
                   feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_par_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_par_idx_kin) + HZ(i_tor)*presure_par
                   feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_perp_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,P_perp_idx_kin) + HZ(i_tor)*presure_perp
-                  
+
                   feedback_rhs(n,m,particles(j)%i_elm,i_tor,j_Phi_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,j_Phi_idx_kin) + HZ(i_tor)*v_jPhi
                   feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_r_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_r_idx_kin) + HZ(i_tor)*miu_r
                   feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_z_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_z_idx_kin) + HZ(i_tor)*miu_z
                   feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_phi_idx_kin) = feedback_rhs(n,m,particles(j)%i_elm,i_tor,M_phi_idx_kin) + HZ(i_tor)*miu_phi
-                
+
                 enddo !n_tor
               enddo !n_degrees
-            enddo !n_vertex_max	  
+            enddo !n_vertex_max
 
             call runge_kutta_fixed_dt_gc_push_jorek(sim%fields,sim%time,tstep_part_adj, &
               sim%groups(group_num)%mass,particles(j)) !< push in jorek fields
@@ -542,11 +542,11 @@ contains
           call sim%fields%calc_NeTeTi(t, particle_tmp%i_elm, particle_tmp%st, particle_tmp%x(3),n_e=n_i, T_e=T_e, T_i=T_i, n_e_raw=n_e_raw, &
                             T_e_raw=T_e_raw, T_i_raw=T_i_raw, grad_T_i=grad_T_i)
           limits = (n_e_raw .le. 1e14) .or. (T_e_raw * K_BOLTZ / EL_CHG .le. 1.d0) .or. (T_i_raw * K_BOLTZ / EL_CHG .le. 1.d0) !ADAS limits
-          limits_coll = T_i_raw * K_BOLTZ / EL_CHG < 0.d0 !< limits for collisions
+          limits_coll = T_i_raw * K_BOLTZ / EL_CHG < 1.d0 !< limits for collisions
 #else
           call sim%fields%calc_NeTeTi(t, particle_tmp%i_elm, particle_tmp%st, particle_tmp%x(3), n_e=n_i, T_e=T_e, n_e_raw=n_e_raw, T_e_raw=T_e_raw, grad_T_e=grad_T_i)
           limits = (n_e_raw .le. 1e14) .or. (T_e_raw * K_BOLTZ / EL_CHG .le. 1.d0)
-          limits_coll = T_e_raw * K_BOLTZ / EL_CHG < 0.d0 !< limits for collisions
+          limits_coll = T_e_raw * K_BOLTZ / EL_CHG < 1.d0 !< limits for collisions
 #endif
 
         !> loop over impurities groups and calculate their contribution to electron density
@@ -661,7 +661,8 @@ contains
           n_lost_ion = n_lost_ion + ionize_source	!< local sum #particles lost due to ionisation
           p_lost_ion = p_lost_ion + ionize_source * ionize_energy
           p_lost_plt = p_lost_plt + line_rad_energy
-          p_lost_cx  = p_lost_cx + cx_source * cx_energy
+          ! cx_energy already includes particle weight
+          p_lost_cx  = p_lost_cx + cx_energy
 
 
           !> Calculate the projection of the ion source in real-time
@@ -796,7 +797,7 @@ contains
           n_lost_ion = n_lost_ion
           p_lost_ion = p_lost_ion + ionize_energy
           p_lost_plt = p_lost_plt + radiation_energy
-          p_lost_cx  = p_lost_cx + cx_source * cx_energy
+          p_lost_cx  = p_lost_cx + cx_energy
 
           !> Calculate the projection of the ion source in real-time
           call basisfunctions(particle_tmp%st(1), particle_tmp%st(2), HH, HH_s, HH_t)

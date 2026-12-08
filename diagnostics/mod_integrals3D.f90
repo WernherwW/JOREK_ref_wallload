@@ -30,7 +30,7 @@ module mod_integrals3D
   use mod_injection_source, only: total_imp_source, total_n_particles, total_n_particles_inj, total_n_particles_inj_all
   use mod_source_shape, only: source_shape
 #endif
-  use mod_impurity, only: radiation_function, radiation_function_linear
+  use mod_impurity, only: radiation_function, radiation_function_linear, nimp_bg_density
   use equil_info, only : get_psi_n, ES
   use mod_atomic_coeff_deuterium, only: rec_rate_to_kinetic, atomic_coeff_deuterium
   use mod_sources
@@ -118,7 +118,7 @@ real*8  :: psi_as_coord
 real*8  :: AR0, AR0_p, AR0_s, AR0_t, AR0_sp, AR0_tp, AR0_Rp, AZ0, AZ0_p, AZ0_s, AZ0_t, AZ0_sp, AZ0_tp, AZ0_Zp, A30
 real*8  :: A30_p, A30_s, A30_t, A30_ss, A30_tt, A30_st, A30_R, A30_RR, A30_ZZ
 real*8  :: BR_Z, BZ_R
-real*8  :: r0_corr, T0_corr, Te0_corr, Ti0_corr, dTe0_corr_dT, T_or_Te, T_or_Te_corr, T_or_Te_0  
+real*8  :: r0_corr, T0_corr, Te0_corr, Ti0_corr, dTe0_corr_dT, T_or_Te, T_or_Te_corr, T_or_Te_0, r0_s, r0_t, r0_p  
 real*8  :: density_tot, density_in, density_out,  pressure, pressure_in, pressure_out, mag_pressure, mag_pressure_in, mag_pressure_out
 real*8  :: pressure_e, pressure_e_in, pressure_e_out, pressure_i, pressure_i_in, pressure_i_out
 real*8  :: current_in, current_out, D_int, D_ext, P_ext, mag_pres_ext, C_ext, delta_phi, phi, P_tot, mag_pres_tot, D_tot
@@ -171,7 +171,7 @@ real*8  :: varmin(n_var), varmax(n_var), V_min(n_var), V_max(n_var)
 !> for use_ncs
 real*8  :: aux_rho0, aux_E0, aux_mom_par0
 real*8  :: aux_E0_Ti, aux_E0_Te
-real*8  :: aux_jre ! Projected particle RE current, when auxiliary fields are supplied
+real*8  :: aux_jre
 real*8  :: aux_P0, aux_P0_s,  aux_P0_t, aux_P0_p, aux_q0, aux_jx0, aux_jy0, aux_jz0, aux_jz0_pcs 
 !Ionisation recombination for aux/use_ncs purposes. 
 real*8  :: Nion, Nrec, Prec, Prb, Prb_cooling !Also needed for use_ncs
@@ -206,12 +206,14 @@ real*8  :: source_neutral_arr(n_inj_max), source_neutral_drift_arr(n_inj_max)
 real*8  :: source_bg, source_imp, source_bg_drift, source_imp_drift
 real*8  :: source_bg_arr(n_inj_max), source_imp_arr(n_inj_max), source_bg_drift_arr(n_inj_max), source_imp_drift_arr(n_inj_max) 
 #endif
-real*8  :: local_radiation, local_radiation_cooling, local_radiation_bg, local_E_ion, total_radiation, total_radiation_cooling, total_radiation_bg, total_E_ion, local_P_ei, total_P_ei
+real*8  :: local_radiation_bg, total_radiation_bg
+real*8  :: ne_SI, Te_eV, Te_corr_eV
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
+real*8  :: local_radiation, local_radiation_cooling, local_E_ion, total_radiation, total_radiation_cooling, total_E_ion, local_P_ei, total_P_ei
 real*8  :: local_P_ion, total_P_ion
 real*8  :: local_radiation_phi(n_plane), local_radiation_cooling_phi(n_plane), total_radiation_phi(n_plane), total_radiation_cooling_phi(n_plane)
-real*8  :: ne_SI, Te_eV, Te_corr_eV, Ti_eV
+real*8  :: Ti_eV
 
-#if (defined WITH_Neutrals) || (defined WITH_Impurities)
 ! SPI-related variables
 integer    :: spi_i
 integer    :: i_inj,  n_spi_tmp
@@ -264,12 +266,15 @@ real*8     :: LradDrays_T, dLradDrays_dT                      ! Line (/rays) rad
 real*8     :: LradDcont_T, dLradDcont_dT                      ! Continuum (Brem.) radiation rate and its derivative wrt. T
 real*8     :: LradDcont_corr, dLradDcont_dT_corr              ! LradDcont_T corrected for potential extra counting of dielectronic cascade energy loss
                                                               ! (see mod_atomic_coeff_deuterium for more details)
-!   -Radiation from background impurities
 real*8     :: coef_prad_si                                    ! Prad,SI = coef_prad_si * Prad,jorek
+!   -Radiation from background impurities
+real*8     :: Arad_bg, Brad_bg, Crad_bg                       ! Retain hard-coded fitting for argon
 #endif
-
-integer    :: i_imp, i_phi                                    ! Loop for more than one background impurity
-real*8     :: frad_bg, Lrad_imp                               ! Background radiation in SI units
+integer    :: i_imp                                           ! Loop for more than one background impurity
+real*8     :: frad_bg, Lrad_imp
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
+integer    :: i_phi
+#endif
 
 ! SAW energy functional (linear MHD)
 real*8     :: SAW_tot, saw_energy_tot, saw_ene_dens, BB2_zero
@@ -392,10 +397,10 @@ local_Prb_cooling = 0.d0 ! Radiative cooling power (radiative energy lost from t
 local_aux_mom_par_int = 0.d0 
 local_aux_mom_par_ext = 0.d0 
 local_aux_mom_par_tot = 0.d0 
-
+local_radiation_bg = 0.d0
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
 local_radiation             = 0.d0 ! Radiation power (as would be measured by a bolometer, i.e. uses LradDCont_T)
 local_radiation_cooling     = 0.d0 ! Radiative cooling power (radiative energy lost from the plasma, i.e. uses LradDcont_corr)
-local_radiation_bg          = 0.d0
 local_radiation_phi         = 0.d0 ! see local_radiation
 local_radiation_cooling_phi = 0.d0 ! see local_radiation_cooling
 
@@ -403,7 +408,6 @@ local_E_ion           = 0.d0
 local_P_ei            = 0.d0
 local_P_ion           = 0.d0
 
-#if (defined WITH_Neutrals) || (defined WITH_Impurities)
 if (using_spi) then
    if (allocated(local_source_volume)) then
       deallocate(local_source_volume)
@@ -460,7 +464,7 @@ Tie_min_neg = 0.5*T_min_neg
 !$omp          local_mom_par_int, local_mom_par_ext, local_mom_par_tot,                                       &
 !$omp          use_ncs, use_ics, local_Nion, local_Nrec, local_Prec, local_Prb, local_Prb_cooling,            &
 !$omp          local_aux_mom_par_int,local_aux_mom_par_ext,local_aux_mom_par_tot, n_aux_var,                  &
-!$omp          use_rep, use_rep_gc, j_Phi_idx_kin, M_r_idx_kin, M_z_idx_kin,                                    &
+!$omp          use_rep, use_rep_gc, j_Phi_idx_kin, M_r_idx_kin, M_z_idx_kin, &
 !$omp          rho_idx_kin, mom_par_idx_kin,                                                                  &
 !$omp          local_pn_e, local_pn_i, local_pn,                                                              &
 #ifdef WITH_TiTe
@@ -468,30 +472,32 @@ Tie_min_neg = 0.5*T_min_neg
 #else
 !$omp           E_idx_kin,                                                                                    &
 #endif
+!$omp          local_radiation_bg,                                                                            &
+!$omp          n_adas, nimp_bg, use_imp_adas,                                                                 &
+!$omp          imp_adas, imp_cor, imp_type,                                                                   &
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
 !$omp          spi_num_vol, local_source_volume, local_source_volume_drift, drift_distance,                   &
 !$omp          using_spi, n_spi_tot, n_inj, n_spi,                                                            &
 !$omp          pellets, ns_radius_ratio, ns_radius_min,                                                       &
 !$omp          local_n_particles_inj, local_n_particles, ns_amplitude, ns_R, ns_Z,                            &
-!$omp          ns_phi, ns_radius, ns_deltaphi, ns_delta_minor_rad, ns_tor_norm, spi_tor_rot,     &
-!$omp          t_now, A_Dmv, K_Dmv, V_Dmv, P_Dmv, t_ns, L_tube, JET_MGI,ASDEX_MGI,               &
-#endif
-!$omp          use_imp_adas, imp_cor, imp_adas, imp_type, n_adas, nimp_bg,                                   &
-!$omp          local_radiation, local_radiation_phi, local_radiation_bg, local_P_ei, local_E_ion, local_P_ion, &
+!$omp          ns_phi, ns_radius, ns_deltaphi, ns_delta_minor_rad, ns_tor_norm, spi_tor_rot, local_E_ion,     &
+!$omp          t_now, A_Dmv, K_Dmv, V_Dmv, P_Dmv, t_ns, L_tube, JET_MGI,ASDEX_MGI, local_P_ion,               &
+!$omp          local_radiation, local_radiation_phi, local_P_ei,                                              &
 !$omp          local_radiation_cooling, local_radiation_cooling_phi,                                          &
+#endif
 #if (defined WITH_Impurities)
 !$omp          index_main_imp,                                                                                &
 #endif
 !$omp          T_1, T_max_eta, T_max_eta_ohm, eta_T_dependent,                                                & 
 !$omp          wgauss_copy, varmin, varmax)                                                                   &
-!$omp   private(ife,iv,inode,element,i,j, k,in, mp, ms, mt,                                                   &
+!$omp   private(ife,iv,inode,element,i,j, k,in, mp, ms, mt,                                             &
 !$omp           x_g, y_g, x_s, y_s, x_t, y_t, x_p, y_p, xjac, xjac_R, xjac_Z, eq_g, eq_s, eq_t, eq_p,         &
 !$omp           x_ss, x_tt, x_st, y_ss, y_tt, y_st, eq_ss, eq_tt, eq_st, eq_sp, eq_tp,                        &
-!$omp           eq_spp, eq_tpp, psi_axisym,s_norm, stel_current_source,eq_s_3d, eq_t_3d, wst, BigR,           &
-!$omp           r0, T0, Te0, zj0, ps0, dTdx, dTdy, drhodx, drhody, dpsidx, dpsidy, dpsidp, dudx, dudy,dudp,   &
-!$omp           dpsidx_3d, dpsidy_3d, saw_ene_dens, BB2_zero,                                                 &
+!$omp           eq_spp, eq_tpp, psi_axisym,s_norm, stel_current_source,eq_s_3d, eq_t_3d,                      &
+!$omp           wst, BigR, r0, T0, Te0, zj0, ps0, dTdx, dTdy, drhodx, drhody, dpsidx, dpsidy, dpsidp, dudx, dudy,dudp,  &
+!$omp           dpsidx_3d, dpsidy_3d, saw_ene_dens, BB2_zero, r0_s, r0_t, r0_p,                               &
 !$omp           w0, dwdx, dwdy, u0_xpp, u0_ypp, visco_T, visco_fact_old, visco_fact_new,                      &
-!$omp           dpdx, dpdy, phi, Ti0, psi_as_coord, vprp_disp,                                                &
+!$omp           dpdx, dpdy, phi, Ti0, psi_as_coord, psi_n, vprp_disp,                                      &
 !$omp           source_pellet, source_volume, eq_zne, eq_zTe, vpar0, BB2, chi, Bv2,                           &
 !$omp           heat_source, heat_source_i, heat_source_e, particle_source, current_source, rotation_source,  &
 !$omp           dn_dpsi,dn_dz,dn_dpsi2,dn_dz2,dn_dpsi_dz,dn_dpsi3,dn_dpsi_dz2, dn_dpsi2_dz,                   &
@@ -506,9 +512,10 @@ Tie_min_neg = 0.5*T_min_neg
 !$omp           dSion_dT_ncs, eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p, aux_rho0, aux_mom_par0,                 &
 !$omp           aux_P0, aux_P0_s, aux_P0_t, aux_P0_p, aux_q0, aux_jx0, aux_jy0, aux_jz0, aux_jz0_pcs,         &
 !$omp           eta_T_ohm, rn0, rn0_corr, rimp0, rimp0_corr, Z_eff, lnA, alpha_e,                             &
-!$omp           aux_jre, aux_E0_Ti, aux_E0_Te, aux_E0,                                                        &
-!$omp           i_imp, frad_bg, Lrad_imp, Te_corr_eV, Te_eV, ne_SI, Ti_eV,                                    &
+!$omp           aux_jre, aux_E0_Ti, aux_E0_Te, aux_E0,                                                                 &
+!$omp           i_imp, frad_bg, Lrad_imp, Te_corr_eV, Te_eV, ne_SI,                                           &
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
+!$omp           Ti_eV,                                                                                        &
 !$omp           spi_R_tmp, spi_Z_tmp, spi_phi_tmp, ns_radius_tmp,                                             &
 !$omp           spi_psi_tmp, spi_grad_psi_tmp, spi_i, i_inj,                                                  &
 !$omp           n_spi_tmp, source_tmp, ns_shape, ns_shape_drift,                                              &
@@ -528,11 +535,13 @@ Tie_min_neg = 0.5*T_min_neg
 !$omp           alpha_imp, beta_imp, dalpha_imp_dT,                                                           &
 #endif
 #if (defined WITH_Neutrals)
-!$omp           Sion_T, dSion_dT, Srec_T, dSrec_dT, source_neutral,                                           &
-!$omp           source_neutral_drift, source_neutral_arr, source_neutral_drift_arr,                           &
+!$omp           Sion_T, dSion_dT, Srec_T, dSrec_dT,                                                           &
 !$omp           LradDrays_T, LradDcont_T, dLradDrays_dT, dLradDcont_dT,                                       &
 !$omp           LradDcont_corr, dLradDcont_dT_corr,                                                           &
 !$omp           coef_prad_si,                                                                                 &
+!$omp           source_neutral,                                                                               &
+!$omp           source_neutral_drift, source_neutral_arr, source_neutral_drift_arr,                           &
+!$omp           Arad_bg, Brad_bg, Crad_bg,                                                                    &
 #endif
 !$omp           omp_nthreads,omp_tid)                                                                         &
 !$omp   firstprivate(nodes, aux_nodes) !< so that these nodes are unallocated at the start of the omp region and can be explicitly allocated/deallocated 
@@ -548,13 +557,12 @@ omp_tid      = 0
 #endif
 
 !$omp do reduction(+:local_pellet_particles, local_plasma_particles, local_pellet_volume,     &
+!$omp                local_radiation_bg,                                                      &
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
 !$omp                local_n_particles_inj,  local_n_particles,                               &
-!$omp                local_source_volume, local_source_volume_drift,      &
+!$omp                local_radiation, local_radiation_phi, local_E_ion, local_P_ei, local_P_ion, &
+!$omp                local_source_volume, local_source_volume_drift,                          &
 #endif
-!$omp                local_radiation, local_radiation_phi, local_radiation_bg,                 &
-!$omp                local_radiation_cooling, local_radiation_cooling_phi,                      &
-!$omp                local_E_ion, local_P_ei, local_P_ion,                                       &
 !$omp                D_int, D_ext, P_int, H_int, S_int, H_ext, S_ext, P_ext, C_intern, C_ext, &
 !$omp                P_e_int, P_i_int, P_e_ext, P_i_ext, P_e_tot, P_i_tot,                    &
 !$omp                mag_pres_tot, mag_pres_int, mag_pres_ext,                                &
@@ -730,8 +738,19 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         Bv2 = chi(1,0,0)**2 + chi(0,1,0)**2 + chi(0,0,1)**2/BigR**2
 #endif
 
-        r0     = eq_g(mp,var_rho,ms,mt)
-        r0_corr = corr_neg_dens(r0)
+        if (with_rho) then
+          r0      = eq_g(mp,var_rho,ms,mt)
+          r0_corr = corr_neg_dens(r0)
+          r0_s    = eq_s(mp,var_rho,ms,mt)
+          r0_t    = eq_t(mp,var_rho,ms,mt)
+          r0_p    = eq_p(mp,var_rho,ms,mt)
+        else
+          r0      = 1.d0
+          r0_corr = 1.d0
+          r0_s    = 0.d0
+          r0_t    = 0.d0
+          r0_p    = 0.d0
+        endif
 #ifdef WITH_TiTe
         Ti0    = eq_g(mp,var_Ti,ms,mt)
         Te0    = eq_g(mp,var_Te,ms,mt)
@@ -752,14 +771,11 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         T_or_Te_0     = T_0
 #endif
         zj0    = eq_g(mp,var_zj,ms,mt)
-        ! Live diagnostics receive the particle feedback; legacy postprocessing may omit it.
         aux_jre = 0.d0
         if (present(aux_node_list)) then
           if ((use_rep .or. use_rep_gc) .and. j_Phi_idx_kin > 0 .and. j_Phi_idx_kin <= n_aux_var) then
             aux_jre = eq_aux_g(mp,j_Phi_idx_kin,ms,mt)
-            ! Match model 600's GC current, including the toroidal magnetization curl.
-            if (use_rep_gc .and. .not. use_rep .and. &
-                min(M_r_idx_kin, M_z_idx_kin) > 0 .and. max(M_r_idx_kin, M_z_idx_kin) <= n_aux_var) then
+            if (use_rep_gc .and. min(M_r_idx_kin,M_z_idx_kin) > 0 .and. max(M_r_idx_kin,M_z_idx_kin) <= n_aux_var) then
               aux_jre = aux_jre &
                 + (-y_t(mp,ms,mt)*eq_aux_s(mp,M_z_idx_kin,ms,mt) + y_s(mp,ms,mt)*eq_aux_t(mp,M_z_idx_kin,ms,mt) &
                    -x_t(mp,ms,mt)*eq_aux_s(mp,M_r_idx_kin,ms,mt) + x_s(mp,ms,mt)*eq_aux_t(mp,M_r_idx_kin,ms,mt))/xjac
@@ -849,8 +865,8 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         ! Some of these do not seem to be doing anything so I'm commenting them off !
         !dTdx   = (   y_t(mp,ms,mt) * eq_s(mp,var_T,ms,mt) - y_s(mp,ms,mt) * eq_t(mp,var_T,ms,mt) ) / xjac
         !dTdy   = ( - x_t(mp,ms,mt) * eq_s(mp,var_T,ms,mt) + x_s(mp,ms,mt) * eq_t(mp,var_T,ms,mt) ) / xjac
-        !drhodx = (   y_t(mp,ms,mt) * eq_s(mp,var_rho,ms,mt) - y_s(mp,ms,mt) * eq_t(mp,var_rho,ms,mt) ) / xjac
-        !drhody = ( - x_t(mp,ms,mt) * eq_s(mp,var_rho,ms,mt) + x_s(mp,ms,mt) * eq_t(mp,var_rho,ms,mt) ) / xjac
+        !drhodx = (   y_t(mp,ms,mt) * r0_s - y_s(mp,ms,mt) * r0_t ) / xjac
+        !drhody = ( - x_t(mp,ms,mt) * r0_s + x_s(mp,ms,mt) * r0_t ) / xjac
 
         dpsidx = (   y_t(mp,ms,mt) * eq_s(mp,var_psi,ms,mt) - y_s(mp,ms,mt) * eq_t(mp,var_psi,ms,mt) ) / xjac
         dpsidy = ( - x_t(mp,ms,mt) * eq_s(mp,var_psi,ms,mt) + x_s(mp,ms,mt) * eq_t(mp,var_psi,ms,mt) ) / xjac
@@ -902,7 +918,7 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
 ! ------------------------------------------
         if(use_ncs .or. use_ics) then 
           ksi_ion_norm = central_density * 1.d20 * ksi_ion
-          call rec_rate_to_kinetic(r0, 0.5d0*T0, Sion_T_ncs, dSion_dT_ncs, Srec_T_ncs, dSrec_dT_ncs, &
+          call rec_rate_to_kinetic(r0, Te0, Sion_T_ncs, dSion_dT_ncs, Srec_T_ncs, dSrec_dT_ncs, &
                                    LradDcont_T_ncs, dLradDcont_dT_ncs, LradDcont_corr_ncs, dLradDcont_dT_corr_ncs)
         
           !> coupled densities
@@ -922,7 +938,7 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
                       !- (gamma-1.d0)* aux_mom_par0 * vpar0 * BigR *xjac* delta_phi *wst
 #endif
           !>Lost to recombination (no Brehmstralung)
-          local_Prec = local_Prec + r0_corr*r0_corr*(T0_corr*Srec_T_ncs)*BigR *xjac* delta_phi *wst
+          local_Prec = local_Prec + r0_corr*r0_corr*(Ti0_corr*Srec_T_ncs)*BigR *xjac* delta_phi *wst
           ! Radiation power of recombination and bremsstrahlung combined
           local_Prb         = local_Prb         + r0_corr*r0_corr *LradDcont_T_ncs    *BigR *xjac* delta_phi *wst
           ! Radiative cooling power of recombination and bremsstrahlung combined
@@ -936,6 +952,51 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
 !-------------------------------------------
 ! --- Radiation and ionization power
 ! ------------------------------------------
+#if (!defined WITH_Neutrals) && (!defined WITH_Impurities)
+        !--------------------------------------------------------
+        ! --- Radiation from background impurities
+        !     without evolved neutrals or impurities
+        !--------------------------------------------------------
+
+        ! Electron density in SI units
+        ne_SI = r0_corr * 1.d20 * central_density
+
+        ! Electron temperature in eV
+#ifdef WITH_TiTe
+        Te_corr_eV = Te0_corr / (EL_CHG * MU_ZERO * central_density * 1.d20)
+        Te_eV      = Te0      / (EL_CHG * MU_ZERO * central_density * 1.d20)
+#else
+        Te_corr_eV = 0.5d0 * T0_corr / (EL_CHG * MU_ZERO * central_density * 1.d20)
+        Te_eV      = 0.5d0 * T0      / (EL_CHG * MU_ZERO * central_density * 1.d20)
+#endif
+
+        ! Background impurity radiation from ADAS
+        psi_n = get_psi_n(psi_as_coord, y_g(mp,ms,mt))
+        frad_bg = 0.d0
+
+        if (use_imp_adas) then
+          do i_imp = 1, n_adas
+
+            if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. &
+                nimp_bg_density(i_imp, psi_n) > 0.d0) then
+
+              Lrad_imp = 0.d0
+
+              call radiation_function_linear(imp_adas(i_imp), imp_cor(i_imp), &
+                   log10(ne_SI), log10(Te_corr_eV * EL_CHG / K_BOLTZ), .false., Lrad_imp )
+
+            else
+              Lrad_imp = 0.d0
+            endif
+
+            frad_bg = frad_bg + nimp_bg_density(i_imp, psi_n) * Lrad_imp
+
+          enddo
+        endif
+
+        local_radiation_bg = local_radiation_bg + ne_SI * frad_bg * bigR * xjac * wst * delta_phi
+
+#endif
 #if ( (defined WITH_Neutrals) && (! defined WITH_Impurities) )
         ! --- Get ionization, recombination and radiation coefficients for Deuterium 
 #ifdef WITH_TiTe
@@ -951,18 +1012,79 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
       
         ksi_ion_norm = central_density * 1.d20 * ksi_ion   ! Normalisation of the ionization energy cost for Deuterium
       
-        local_radiation_phi(mp) = local_radiation_phi(mp) + (r0_corr * rn0_corr * LradDrays_T &
-                               + r0_corr**2 * LradDcont_T) * coef_prad_si * bigR * xjac * wst * delta_phi
-        local_radiation = local_radiation + (r0_corr * rn0_corr * LradDrays_T &
-                        + r0_corr**2 * LradDcont_T) * coef_prad_si * bigR * xjac * wst * delta_phi
-        local_radiation_cooling_phi(mp) = local_radiation_cooling_phi(mp) &
-                        + (r0_corr * rn0_corr * LradDrays_T + r0_corr**2 * LradDcont_corr) &
-                        * coef_prad_si * bigR * xjac * wst * delta_phi
-        local_radiation_cooling = local_radiation_cooling &
-                        + (r0_corr * rn0_corr * LradDrays_T + r0_corr**2 * LradDcont_corr) &
-                        * coef_prad_si * bigR * xjac * wst * delta_phi
-        local_P_ion = local_P_ion + ksi_ion_norm * r0_corr * rn0_corr * Sion_T &
-                    * coef_prad_si * bigR * xjac * wst * delta_phi
+        ! --- Radiation from background impurity
+        ne_SI = r0_corr * 1.d20 * central_density !electron density (SI)
+
+        if (with_TiTe) then 
+          Te_corr_eV =       Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)  ! Te in eV
+          Te_eV =       Te0/(EL_CHG*MU_ZERO*central_density*1.d20)  ! Te in eV, uncorrected
+        else
+          Te_corr_eV = 0.5d0* T0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)  ! Te in eV
+          Te_eV = 0.5d0* T0/(EL_CHG*MU_ZERO*central_density*1.d20)  ! Te in eV, uncorrected
+        endif
+
+        psi_n = get_psi_n(psi_as_coord, y_g(mp,ms,mt))
+
+        if (use_imp_adas) then  ! use open adas by default  
+          ! Use radiation coefficients from ADAS
+          frad_bg = 0. 
+          do i_imp = 1, n_adas     
+            if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. nimp_bg_density(i_imp, psi_n) > 0) then
+              Lrad_imp = 0.0
+              call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),    & 
+                                           log10(Te_corr_eV*EL_CHG/K_BOLTZ),.false.,Lrad_imp)           
+            else     
+              Lrad_imp = 0.
+            end if
+            frad_bg = frad_bg + nimp_bg_density(i_imp, psi_n) * Lrad_imp
+          end do
+
+          local_radiation_phi(mp)         = local_radiation_phi(mp) + ( (r0_corr * rn0_corr  * LradDrays_T    &
+                                            + r0_corr ** 2 * LradDcont_T) * coef_prad_si                      & 
+                                            + ne_SI * frad_bg) * bigR * xjac * wst * delta_phi 
+          local_radiation_cooling_phi(mp) = local_radiation_cooling_phi(mp) + ( (r0_corr * rn0_corr  * LradDrays_T    &
+                                            + r0_corr ** 2 * LradDcont_corr) * coef_prad_si                           & 
+                                            + ne_SI * frad_bg) * bigR * xjac * wst * delta_phi                               
+                                     
+          local_radiation                 = local_radiation + ( (r0_corr * rn0_corr  * LradDrays_T            &
+                                            + r0_corr ** 2 * LradDcont_T) * coef_prad_si                      & 
+                                            + ne_SI * frad_bg) * bigR * xjac * wst * delta_phi 
+          local_radiation_cooling         = local_radiation_cooling + ( (r0_corr * rn0_corr  * LradDrays_T    &
+                                            + r0_corr ** 2 * LradDcont_corr) * coef_prad_si                   & 
+                                            + ne_SI * frad_bg) * bigR * xjac * wst * delta_phi 
+
+          local_P_ion             = local_P_ion + ksi_ion_norm * r0_corr * rn0_corr * Sion_T * coef_prad_si &
+                                   * bigR * xjac * wst * delta_phi
+        else
+          if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
+            Arad_bg = 2.4d-31 
+            Brad_bg = 20.
+            Crad_bg = 0.8
+            frad_bg = (2./3.)*(1./(central_mass*ATOMIC_MASS_UNIT))*((MU_ZERO*central_mass*ATOMIC_MASS_UNIT*central_density*1.d20)**(1.5d0))                &
+                            *nimp_bg(1)*Arad_bg*exp(-((log(Te_corr_eV)-log(Brad_bg))**2.)/Crad_bg**2.)
+                    
+            local_radiation_phi(mp)         = local_radiation_phi(mp) + (r0_corr * rn0_corr  * LradDrays_T         &
+                                              + r0_corr ** 2 * LradDcont_T + r0_corr * frad_bg) * coef_prad_si     & 
+                                              * bigR * xjac * wst * delta_phi  
+            local_radiation_cooling_phi(mp) = local_radiation_cooling_phi(mp) + (r0_corr * rn0_corr  * LradDrays_T &
+                                              + r0_corr ** 2 * LradDcont_corr + r0_corr * frad_bg) * coef_prad_si  & 
+                                              * bigR * xjac * wst * delta_phi  
+
+            local_radiation                 = local_radiation + (r0_corr * rn0_corr  * LradDrays_T &
+                                              + r0_corr ** 2 * LradDcont_T + r0_corr * frad_bg) * coef_prad_si & 
+                                              * bigR * xjac * wst * delta_phi 
+            local_radiation_cooling         = local_radiation_cooling + (r0_corr * rn0_corr  * LradDrays_T &
+                                              + r0_corr ** 2 * LradDcont_corr + r0_corr * frad_bg) * coef_prad_si & 
+                                              * bigR * xjac * wst * delta_phi 
+
+            local_P_ion             = local_P_ion + ksi_ion_norm * r0_corr * rn0_corr * Sion_T * coef_prad_si &
+                                       * bigR * xjac * wst * delta_phi
+          else
+            write(*,*) "WARNING: hard-coded fitting doesn't exist for  ", trim(imp_type(1)), ", use open adas instead!"
+            stop
+          end if
+        end if
+
 #endif
 
 #ifdef WITH_Impurities
@@ -1072,14 +1194,28 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         Lrad = Lrad * m_i_over_m_imp
         E_ion = E_ion * m_i_over_m_imp
 
+        frad_bg = 0. 
+        psi_n = get_psi_n(psi_as_coord, y_g(mp,ms,mt))
+        do i_imp = 1, n_adas     
+          if (i_imp == index_main_imp) cycle
+          if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. nimp_bg_density(i_imp, psi_n) > 0) then
+            Lrad_imp = 0.0
+            call radiation_function_linear(imp_adas(i_imp),imp_cor(i_imp),log10(ne_SI),    & 
+                                         log10(Te_eV*EL_CHG/K_BOLTZ),.false.,Lrad_imp)           
+          else     
+            Lrad_imp = 0.
+          end if
+          frad_bg = frad_bg + nimp_bg_density(i_imp, psi_n) * Lrad_imp
+        end do
+
         local_radiation_phi(mp) = local_radiation_phi(mp) &
-                      + ne_SI * rimp0_corr * central_density * 1.d20 * Lrad * bigR * xjac * wst * delta_phi
+                                  + ne_SI * (rimp0_corr * central_density * 1.d20 * Lrad + frad_bg)&
+                                  * bigR * xjac * wst * delta_phi        
         local_radiation = local_radiation &
-                      + ne_SI * rimp0_corr * central_density * 1.d20 * Lrad * bigR * xjac * wst * delta_phi
-        local_radiation_cooling_phi(mp) = local_radiation_cooling_phi(mp) &
-                      + ne_SI * rimp0_corr * central_density * 1.d20 * Lrad * bigR * xjac * wst * delta_phi
-        local_radiation_cooling = local_radiation_cooling &
-                      + ne_SI * rimp0_corr * central_density * 1.d20 * Lrad * bigR * xjac * wst * delta_phi
+                          + ne_SI * (rimp0_corr * central_density * 1.d20 * Lrad + frad_bg)&
+                          * bigR * xjac * wst * delta_phi 
+        local_radiation_bg = local_radiation_bg &
+                             + ne_SI * frad_bg * bigR * xjac * wst * delta_phi 
         local_E_ion     = local_E_ion + rimp0 * central_density * 1.d20 * E_ion             &
                           * bigR * xjac * wst * delta_phi
         local_E_ion     = local_E_ion + (r0 - rimp0) * central_density * 1.d20 * E_ion_bg   &
@@ -1115,47 +1251,6 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
 #endif /* WITH_TiTe */
 #endif /* WITH_Impurities */
 
-        ! Fixed background impurities radiate independently of the evolved fluid species.
-#ifndef WITH_Impurities
-        ne_SI = r0_corr * central_density * 1.d20
-#endif
-        if (with_TiTe) then
-          Te_eV = Te0 / (EL_CHG * MU_ZERO * central_density * 1.d20)
-          Te_corr_eV = Te0_corr / (EL_CHG * MU_ZERO * central_density * 1.d20)
-        else
-          Te_eV = 0.5d0 * T0 / (EL_CHG * MU_ZERO * central_density * 1.d20)
-          Te_corr_eV = 0.5d0 * T0_corr / (EL_CHG * MU_ZERO * central_density * 1.d20)
-        endif
-        frad_bg = 0.d0
-        if (use_imp_adas .or. with_impurities) then
-          do i_imp = 1, n_adas
-#ifdef WITH_Impurities
-            if (i_imp == index_main_imp) cycle
-#endif
-            if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. nimp_bg(i_imp) > 0.d0) then
-              call radiation_function_linear(imp_adas(i_imp), imp_cor(i_imp), log10(ne_SI), &
-                   log10(Te_corr_eV * EL_CHG / K_BOLTZ), .false., Lrad_imp)
-              frad_bg = frad_bg + nimp_bg(i_imp) * Lrad_imp
-            endif
-          enddo
-#if (defined WITH_Neutrals) && (!defined WITH_Impurities)
-        else
-          ! Preserve the analytic argon radiation option used by the fluid-neutral model.
-          if (trim(imp_type(1)) /= 'Ar') then
-            write(*,*) "WARNING: hard-coded fitting doesn't exist for ", trim(imp_type(1)), ", use open adas instead!"
-            stop
-          endif
-          frad_bg = (2.d0 / (3.d0 * (GAMMA-1.d0))) * nimp_bg(1) * 2.4d-31 &
-                  * exp(-((log(Te_corr_eV)-log(20.d0)) / 0.8d0)**2)
-#endif
-        endif
-        local_radiation_bg = local_radiation_bg + ne_SI * frad_bg * bigR * xjac * wst * delta_phi
-        local_radiation = local_radiation + ne_SI * frad_bg * bigR * xjac * wst * delta_phi
-        local_radiation_phi(mp) = local_radiation_phi(mp) + ne_SI * frad_bg * bigR * xjac * wst * delta_phi
-        local_radiation_cooling = local_radiation_cooling + ne_SI * frad_bg * bigR * xjac * wst * delta_phi
-        local_radiation_cooling_phi(mp) = local_radiation_cooling_phi(mp) &
-                                      + ne_SI * frad_bg * bigR * xjac * wst * delta_phi
-
 #if (! defined WITH_Impurities)
         Z_eff      = 1.d0
         rimp0      = 0.d0
@@ -1184,28 +1279,28 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         P_tot   = P_e_tot + P_i_tot
 
         p0_s   = (r0+alpha_i*rimp0)*eq_s(mp,var_Ti,ms,mt) &
-                 + Ti0 * (eq_s(mp,var_rho,ms,mt)+alpha_i*eq_s(mp,var_rhoimp,ms,mt))&
+                 + Ti0 * (r0_s+alpha_i*eq_s(mp,var_rhoimp,ms,mt))&
                  + (r0+alpha_e*rimp0+dalpha_e_dT*rimp0*Te0)*eq_s(mp,var_Te,ms,mt)&
-                 + Te0 * (eq_s(mp,var_rho,ms,mt)+alpha_e*eq_s(mp,var_rhoimp,ms,mt))
+                 + Te0 * (r0_s+alpha_e*eq_s(mp,var_rhoimp,ms,mt))
         p0_t   = (r0+alpha_i*rimp0)*eq_t(mp,var_Ti,ms,mt) &
-                 + Ti0 * (eq_t(mp,var_rho,ms,mt)+alpha_i*eq_t(mp,var_rhoimp,ms,mt))&
+                 + Ti0 * (r0_t+alpha_i*eq_t(mp,var_rhoimp,ms,mt))&
                  + (r0+alpha_e*rimp0+dalpha_e_dT*rimp0*Te0)*eq_t(mp,var_Te,ms,mt)&
-                 + Te0 * (eq_t(mp,var_rho,ms,mt)+alpha_e*eq_t(mp,var_rhoimp,ms,mt))
+                 + Te0 * (r0_t+alpha_e*eq_t(mp,var_rhoimp,ms,mt))
         p0_p   = (r0+alpha_i*rimp0)*eq_p(mp,var_Ti,ms,mt) &
-                 + Ti0 * (eq_p(mp,var_rho,ms,mt)+alpha_i*eq_p(mp,var_rhoimp,ms,mt))&
+                 + Ti0 * (r0_p+alpha_i*eq_p(mp,var_rhoimp,ms,mt))&
                  + (r0+alpha_e*rimp0+dalpha_e_dT*rimp0*Te0)*eq_p(mp,var_Te,ms,mt)&
-                 + Te0 * (eq_p(mp,var_rho,ms,mt)+alpha_e*eq_p(mp,var_rhoimp,ms,mt))
+                 + Te0 * (r0_p+alpha_e*eq_p(mp,var_rhoimp,ms,mt))
 #else /* WITH_TiTe */
         P_tot  = P_tot  + (r0+alpha_imp*rimp0) * T0 * xjac * BigR * wst * delta_phi
         P_e_tot = P_tot / 2.
         P_i_tot = P_e_tot
 
         p0_s   = (r0+alpha_imp*rimp0+dalpha_imp_dT*rimp0*T0)*eq_s(mp,var_T,ms,mt) &
-                 + T0 * (eq_s(mp,var_rho,ms,mt)+alpha_imp*eq_s(mp,var_rhoimp,ms,mt))
+                 + T0 * (r0_s+alpha_imp*eq_s(mp,var_rhoimp,ms,mt))
         p0_t   = (r0+alpha_imp*rimp0+dalpha_imp_dT*rimp0*T0)*eq_t(mp,var_T,ms,mt) &
-                 + T0 * (eq_t(mp,var_rho,ms,mt)+alpha_imp*eq_t(mp,var_rhoimp,ms,mt))
+                 + T0 * (r0_t+alpha_imp*eq_t(mp,var_rhoimp,ms,mt))
         p0_p   = (r0+alpha_imp*rimp0+dalpha_imp_dT*rimp0*T0)*eq_p(mp,var_T,ms,mt) &
-                 + T0 * (eq_p(mp,var_rho,ms,mt)+alpha_imp*eq_p(mp,var_rhoimp,ms,mt))
+                 + T0 * (r0_p+alpha_imp*eq_p(mp,var_rhoimp,ms,mt))
 #endif /* WITH_TiTe */
 #else /* WITH_Impurities */
         D_tot  = D_tot  + r0       * xjac * BigR * wst * delta_phi
@@ -1214,21 +1309,21 @@ aux_q0    = 0.d0; aux_jx0   = 0.d0; aux_jy0   = 0.d0; aux_jz0   = 0.d0; aux_jz0_
         P_i_tot = P_i_tot + r0 * Ti0 * xjac * BigR * wst * delta_phi
         P_tot   = P_e_tot + P_i_tot
 
-        p0_s   = r0*eq_s(mp,var_Te,ms,mt) + Te0 * eq_s(mp,var_rho,ms,mt) &
-                 +r0*eq_s(mp,var_Ti,ms,mt) + Ti0 * eq_s(mp,var_rho,ms,mt)
-        p0_t   = r0*eq_t(mp,var_Te,ms,mt) + Te0 * eq_t(mp,var_rho,ms,mt) &
-                 +r0*eq_t(mp,var_Ti,ms,mt) + Ti0 * eq_t(mp,var_rho,ms,mt)
-        p0_p   = r0*eq_p(mp,var_Te,ms,mt) + Te0 * eq_p(mp,var_rho,ms,mt) &
-                 +r0*eq_p(mp,var_Ti,ms,mt) + Ti0 * eq_p(mp,var_rho,ms,mt)
+        p0_s   = r0*eq_s(mp,var_Te,ms,mt) + Te0 * r0_s &
+                 +r0*eq_s(mp,var_Ti,ms,mt) + Ti0 * r0_s
+        p0_t   = r0*eq_t(mp,var_Te,ms,mt) + Te0 * r0_t &
+                 +r0*eq_t(mp,var_Ti,ms,mt) + Ti0 * r0_t
+        p0_p   = r0*eq_p(mp,var_Te,ms,mt) + Te0 * r0_p &
+                 +r0*eq_p(mp,var_Ti,ms,mt) + Ti0 * r0_p
 #else /* WITH_TiTe */
 
         P_tot  = P_tot  + r0 * T0 * xjac * BigR * wst * delta_phi
         P_e_tot = P_tot / 2.
         P_i_tot = P_e_tot
 
-        p0_s   = r0*eq_s(mp,var_T,ms,mt) + T0 * eq_s(mp,var_rho,ms,mt) 
-        p0_t   = r0*eq_t(mp,var_T,ms,mt) + T0 * eq_t(mp,var_rho,ms,mt) 
-        p0_p   = r0*eq_p(mp,var_T,ms,mt) + T0 * eq_p(mp,var_rho,ms,mt) 
+        p0_s   = r0*eq_s(mp,var_T,ms,mt) + T0 * r0_s 
+        p0_t   = r0*eq_t(mp,var_T,ms,mt) + T0 * r0_t 
+        p0_p   = r0*eq_p(mp,var_T,ms,mt) + T0 * r0_p 
 #endif /* WITH_TiTe */
 #endif /* WITH_Impurities */
 
@@ -1731,8 +1826,13 @@ do m_bndelem = 1, bnd_elm_list%n_bnd_elements
       ps0_sbnd = eq_s_1D(mp,var_psi ,ms)
       u0_sbnd  = eq_s_1D(mp,var_u   ,ms)
       zj0      = eq_g_1D(mp,var_Zj  ,ms) 
-      r0       = eq_g_1D(mp,var_rho ,ms) 
-      r0_corr  = corr_neg_dens(r0)
+      if (with_rho) then
+        r0       = eq_g_1D(mp,var_rho ,ms) 
+        r0_corr  = corr_neg_dens(r0)
+      else 
+        r0       = 1.d0
+        r0_corr  = 1.d0
+      endif
       T0       = eq_g_1D(mp,var_T   ,ms) 
 #ifdef WITH_TiTe
       Ti0      = eq_g_1D(mp,var_Ti,ms)
@@ -1813,9 +1913,14 @@ do m_bndelem = 1, bnd_elm_list%n_bnd_elements
           u_p = 0.d0
         end if
 
-        call interp(node_list,element_list,m_elm,var_rho,in,sg,tg,RH,RH_s,RH_t,RH_st,RH_ss,RH_tt)
-        rho_s = rho_s + RH_s * HZ(in,mp)
-        rho_t = rho_t + RH_t * HZ(in,mp)
+        if (with_rho) then
+          call interp(node_list,element_list,m_elm,var_rho,in,sg,tg,RH,RH_s,RH_t,RH_st,RH_ss,RH_tt)
+          rho_s = rho_s + RH_s * HZ(in,mp)
+          rho_t = rho_t + RH_t * HZ(in,mp)
+        else
+          rho_s = 0.d0
+          rho_t = 0.d0
+        endif
 
 #ifdef WITH_TiTe
         call interp(node_list,element_list,m_elm,var_Ti,in,sg,tg,TT,TT_s,TT_t,TT_st,TT_ss,TT_tt)
@@ -2164,15 +2269,16 @@ call MPI_AllReduce(local_mom_par_tot,mom_par_tot,1,MPI_DOUBLE_PRECISION,MPI_SUM,
 call MPI_AllReduce(local_aux_mom_par_int,aux_mom_par_int,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_aux_mom_par_ext,aux_mom_par_ext,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_aux_mom_par_tot,aux_mom_par_tot,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
-
+call MPI_AllReduce(local_radiation_bg, total_radiation_bg,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
 call MPI_AllReduce(local_radiation, total_radiation,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_radiation_cooling, total_radiation_cooling,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
-call MPI_AllReduce(local_radiation_bg, total_radiation_bg,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_E_ion, total_E_ion,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_P_ei, total_P_ei,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_P_ion, total_P_ion,1,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_radiation_phi, total_radiation_phi,n_plane,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
 call MPI_AllReduce(local_radiation_cooling_phi, total_radiation_cooling_phi,n_plane,MPI_DOUBLE_PRECISION,MPI_SUM,MPI_COMM_WORLD,ierr)
+#endif /* (defined WITH_Neutrals) || (defined WITH_Impurities) */
 
 #else /* NOMPIVERSION */
 density_in           = D_int
@@ -2250,15 +2356,16 @@ Prb_cooling          = local_Prb_cooling
 aux_mom_par_int = local_aux_mom_par_int
 aux_mom_par_ext = local_aux_mom_par_ext
 aux_mom_par_tot = local_aux_mom_par_tot
-
+total_radiation_bg          = local_radiation_bg
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
 total_radiation             = local_radiation
 total_radiation_cooling     = local_radiation_cooling
-total_radiation_bg          = local_radiation_bg
 total_E_ion                 = local_E_ion
 total_P_ei                  = local_P_ei
 total_P_ion                 = local_P_ion
 total_radiation_phi         = local_radiation_phi
 total_radiation_cooling_phi = local_radiation_cooling_phi 
+#endif /* (defined WITH_Neutrals) || (defined WITH_Impurities) */
 #endif /* NOMPIVERSION */
 
 if (use_pellet) then
@@ -2404,14 +2511,16 @@ aux_mom_par_int      = n_period * aux_mom_par_int * rho_norm / t_norm
 aux_mom_par_ext      = n_period * aux_mom_par_ext * rho_norm / t_norm
 aux_mom_par_tot      = n_period * aux_mom_par_tot * rho_norm / t_norm
 
+total_radiation_bg          = n_period * total_radiation_bg
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
 total_radiation             = n_period * total_radiation
 total_radiation_cooling     = n_period * total_radiation_cooling
-total_radiation_bg          = n_period * total_radiation_bg
 total_radiation_phi         = n_period * total_radiation_phi
 total_radiation_cooling_phi = n_period * total_radiation_cooling_phi
 total_E_ion                 = n_period * total_E_ion
 total_P_ei                  = n_period * total_P_ei
 total_P_ion                 = n_period * total_P_ion
+#endif
 
 ! --- Boundary integrals
 vn_p0                =  n_period * vn_p0          * fact_flux 
@@ -2659,12 +2768,12 @@ if (my_id .eq. 0) then
       case ( 'saw_ene' )
         res(iexpr) = saw_energy_tot
 
-      case ( 'Rad_tot' )
-        res(iexpr) = total_radiation
-
       case ( 'Rad_bg_tot' )
         res(iexpr) = total_radiation_bg
-
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
+      case ( 'Rad_tot' )
+        res(iexpr) = total_radiation
+#endif      
       case ( 'P_vn' )
         res(iexpr) = vn_p0 
 
@@ -2782,8 +2891,13 @@ if (my_id .eq. 0) then
       case ( 'LCFS_deltaL' )
         res(iexpr) = ES%LCFS_deltaL
 
+#if (defined WITH_Neutrals) || (defined WITH_Impurities)
       case ( 'tot_radiated' )
         res(iexpr) = total_radiation
+#else
+      case ( 'tot_radiated' )
+        res(iexpr) = 0.d0 
+#endif
 
     end select
             
@@ -2900,8 +3014,6 @@ if (my_id .eq. 0) then
 
 #if (defined WITH_Neutrals) || (defined WITH_Impurities)
   write(*,'(A,4es14.6)')   ' Integrals_3D, MGI              : ', total_n_particles_inj, total_n_particles
-#endif
-  if (with_neutrals .or. with_impurities .or. (use_imp_adas .and. any(nimp_bg(1:n_adas) > 0.d0))) then
   write(*,'(A,1e14.6,A)')  ' Radiation power (incl. backgr. imp) : ', total_radiation/1.d6, ' [MW]'
   write(*,'(A,1e14.6,A)')  ' Radiation power BACKGROUND     : ', total_radiation_bg/1.d6, ' [MW]'
   write(*,'(A,1e14.6,A)')  ' Radiation power SANITY         : ', sum(total_radiation_phi)/1.d6, ' [MW]'
@@ -2916,7 +3028,6 @@ if (my_id .eq. 0) then
   endif
   if (with_TiTe)  write(*,'(A,1e14.6,A)') ' Electron-ion energy exchange    : ', total_P_ei/1.d6, ' [MW]'
 
-  if (allocated(xtime_radiation)) then
   if (index_now > 1) then
     xtime_radiation(index_now) = xtime_radiation(index_now-1) + t_norm * tstep * total_radiation
   else if (index_now == 1) then
@@ -2927,8 +3038,6 @@ if (my_id .eq. 0) then
   xtime_rad_cooling_power(index_now) = total_radiation_cooling
   end if
 
-  endif
-
   if (output_prad_phi) then
     open(20,file="total_radiation_phi.dat",action="write",position="append")
     do i_phi = 1, n_plane
@@ -2937,7 +3046,6 @@ if (my_id .eq. 0) then
     close (20)
   end if
 
-#if (defined WITH_Neutrals) || (defined WITH_Impurities)
   if (with_neutrals) then
     if (index_now > 1) then
       xtime_E_ion(index_now) = xtime_E_ion(index_now-1) + t_norm * tstep * total_P_ion
@@ -2955,9 +3063,12 @@ if (my_id .eq. 0) then
   if (with_TiTe) then
     if (index_now > 0) xtime_P_ei(index_now) = total_P_ei
   endif
-#endif
-
+#else
+  write(*,'(A,1e14.6,A)') ' Radiation power BACKGROUND     : ', total_radiation_bg/1.d6, ' [MW]'
+  if (index_now > 0) then
+    xtime_rad_power(index_now) = total_radiation_bg
   endif
+#endif
 
   do k = 1, n_var
     write(*,'(A,i3,A20,2es14.6)') ' min/max', k, trim(variable_names(k)), V_min(k), V_max(k)
@@ -3093,3 +3204,4 @@ end subroutine int3d_new
 #ifndef NOMPIVERSION
 end module mod_integrals3D
 #endif
+!> Calculates 3D integrals and boundary fluxes.
