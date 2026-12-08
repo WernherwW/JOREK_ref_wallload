@@ -270,7 +270,7 @@ mpi_required = 0
   ! --- Read ADAS data and generate coronal equilibrium if needed
   call init_imp_adas(my_id)
 #else
-  if (use_imp_adas .and. any(nimp_bg(1:n_adas) > 0.d0)) then
+  if (use_imp_adas .and. (nimp_bg(1) > 0.d0)) then
     call init_imp_adas(my_id)
   endif
 #endif
@@ -546,7 +546,7 @@ write(*,*) "n elements:", element_list%n_elements
 
   if ( freeboundary ) then
      call broadcast_vacuum(my_id, resistive_wall)
-     call read_Z_axis_profile()
+     call read_axis_profile(my_id)
   end if
 
   mhd_sim%my_id = my_id

@@ -63,8 +63,8 @@ real*8     :: ZK_par_T, dZK_par_dT, ZKi_par_T, dZKi_par_dT, ZKe_par_T, dZKe_par_
 real*8     :: D_prof, D_par_local, ZK_prof, ZKi_prof, ZKe_prof, psi_norm, theta, zeta, delta_u_x, delta_u_y, delta_ps_x, delta_ps_y
 real*8     :: D_prof_imp, D_par_local_imp
 real*8     :: V_prof_pinch, psi_grad2
-real*8     :: rhs_ij(n_var), rhs_ij_k(n_var)
-real*8     :: amat(n_var,n_var), amat_k(n_var,n_var), amat_n(n_var,n_var), amat_kn(n_var,n_var), amat_nn(n_var,n_var)
+real*8, dimension(0:n_var)         :: rhs_ij, rhs_ij_k
+real*8, dimension(0:n_var,0:n_var) :: amat, amat_k, amat_n, amat_kn, amat_nn
 
 real*8     :: v, v_x, v_y, v_s, v_t, v_p, v_ss, v_st, v_tt, v_xx, v_xy, v_yy
 real*8     :: ps0, ps0_x, ps0_y, ps0_p, ps0_s, ps0_t, ps0_ss, ps0_tt, ps0_st, ps0_xx, ps0_yy, ps0_xy
@@ -181,7 +181,7 @@ complex*16 :: out_fft(1:n_plane)
 integer*8  :: plan
 
 integer    :: max_terms_loop, i_term
-real*8     :: factor(n_var,max_terms)
+real*8     :: factor(0:n_var,max_terms)
 
 integer    :: i_v, i_loc, j_loc
 
@@ -241,12 +241,13 @@ real*8, dimension(DIM1, DIM2, DIM2) :: ELM_pnn
 real*8, dimension(n_gauss,n_gauss)    :: x_g, x_s, x_t, x_ss, x_st, x_tt
 real*8, dimension(n_gauss,n_gauss)    :: y_g, y_s, y_t, y_ss, y_st, y_tt
 
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: eq_spp, eq_tpp
-real*8, dimension(n_plane,n_var,n_gauss,n_gauss) :: delta_g, delta_s, delta_t
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss) :: eq_g, eq_s, eq_t, eq_p, eq_ss, eq_st, eq_tt
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss) :: eq_spp, eq_tpp
+real*8, dimension(n_plane,n_eq_var,n_gauss,n_gauss) :: delta_g, delta_s, delta_t
 real*8, dimension(n_plane,n_aux_var,n_gauss,n_gauss) :: eq_aux_g, eq_aux_s, eq_aux_t, eq_aux_p ! make allocatable?
 
 real*8, dimension(n_tor,n_plane) :: HHZ, HHZ_p, HHZ_pp
+real*8 :: delta_rho_g, delta_rho_s, delta_rho_t
 
 !  --- For shock capturing stabilization
 real*8     :: midp_edge1(1:2), midp_edge2(1:2), midp_edge3(1:2), midp_edge4(1:2)
@@ -395,7 +396,7 @@ do i=1,n_vertex_max
 
     do ms=1, n_gauss
       do mt=1, n_gauss
-        do k=1,n_var
+        do k=1,n_eq_var
 
           do in=1,n_tor
             do mp=1,n_plane
@@ -575,17 +576,37 @@ do i=1,n_vertex_max
           w0_tt = eq_tt(mp,var_w,ms,mt)
           w0_st = eq_st(mp,var_w,ms,mt)
 
-          r0    = eq_g(mp,var_rho,ms,mt)
-          r0_corr = corr_neg_dens(r0)
-          dr0_corr_dn = dcorr_neg_dens_drho(r0)
-          r0_x  = (   y_t(ms,mt) * eq_s(mp,var_rho,ms,mt) - y_s(ms,mt) * eq_t(mp,var_rho,ms,mt) ) / xjac
-          r0_y  = ( - x_t(ms,mt) * eq_s(mp,var_rho,ms,mt) + x_s(ms,mt) * eq_t(mp,var_rho,ms,mt) ) / xjac
-          r0_p  = eq_p(mp,var_rho,ms,mt)
-          r0_s  = eq_s(mp,var_rho,ms,mt)
-          r0_t  = eq_t(mp,var_rho,ms,mt)
-          r0_ss = eq_ss(mp,var_rho,ms,mt)
-          r0_st = eq_st(mp,var_rho,ms,mt)
-          r0_tt = eq_tt(mp,var_rho,ms,mt)
+          if (with_rho) then
+            r0    = eq_g(mp,var_rho,ms,mt)
+            r0_corr = corr_neg_dens(r0)
+            dr0_corr_dn = dcorr_neg_dens_drho(r0)
+            r0_x  = (   y_t(ms,mt) * eq_s(mp,var_rho,ms,mt) - y_s(ms,mt) * eq_t(mp,var_rho,ms,mt) ) / xjac
+            r0_y  = ( - x_t(ms,mt) * eq_s(mp,var_rho,ms,mt) + x_s(ms,mt) * eq_t(mp,var_rho,ms,mt) ) / xjac
+            r0_p  = eq_p(mp,var_rho,ms,mt)
+            r0_s  = eq_s(mp,var_rho,ms,mt)
+            r0_t  = eq_t(mp,var_rho,ms,mt)
+            r0_ss = eq_ss(mp,var_rho,ms,mt)
+            r0_st = eq_st(mp,var_rho,ms,mt)
+            r0_tt = eq_tt(mp,var_rho,ms,mt)
+            delta_rho_g = delta_g(mp,var_rho,ms,mt) 
+            delta_rho_s = delta_s(mp,var_rho,ms,mt) 
+            delta_rho_t = delta_t(mp,var_rho,ms,mt) 
+          else
+            r0    = 1.d0 
+            r0_corr = 1.d0
+            dr0_corr_dn = 1.d0
+            r0_x  = 0.d0 
+            r0_y  = 0.d0
+            r0_p  = 0.d0
+            r0_s  = 0.d0
+            r0_t  = 0.d0
+            r0_ss = 0.d0
+            r0_st = 0.d0
+            r0_tt = 0.d0
+            delta_rho_g = 0.d0
+            delta_rho_s = 0.d0
+            delta_rho_t = 0.d0
+          endif
 
           r0_hat   = BigR**2 * r0
           r0_x_hat = 2.d0 * BigR * BigR_x  * r0 + BigR**2 * r0_x
@@ -1197,7 +1218,7 @@ do i=1,n_vertex_max
           endif
 
           ! --- Particle diffusivities
-          D_prof         = get_dperp (psi_norm)
+          D_prof         = get_dperp (psi_norm, y_g(ms, mt))
           V_prof_pinch   = get_vpinch(psi_norm) * sign(1.d0,psi_bnd-psi_axis)
           psi_grad2      = ps0_x**2 + ps0_y**2
           if (psi_grad2 < 1.d-30) psi_grad2 = 1.d-30
@@ -1239,18 +1260,18 @@ do i=1,n_vertex_max
           ! --- Perpendicular heat diffusivities
           if ( with_TiTe ) then
             if (use_zkperp_times_density) then
-              ZKi_prof = get_zk_iperp(psi_norm) * max(r0,zkperp_density_floor)
-              ZKe_prof = get_zk_eperp(psi_norm) * max(r0,zkperp_density_floor)
+              ZKi_prof = get_zk_iperp(psi_norm, y_g(ms,mt)) * max(r0,zkperp_density_floor)
+              ZKe_prof = get_zk_eperp(psi_norm, y_g(ms,mt)) * max(r0,zkperp_density_floor)
               if (r0 .gt. zkperp_density_floor) then
-                dZKi_prof_drho = get_zk_iperp(psi_norm)
-                dZKe_prof_drho = get_zk_eperp(psi_norm)
+                dZKi_prof_drho = get_zk_iperp(psi_norm, y_g(ms,mt))
+                dZKe_prof_drho = get_zk_eperp(psi_norm, y_g(ms,mt))
               else
                 dZKi_prof_drho = 0.d0
                 dZKe_prof_drho = 0.d0
               endif
             else
-              ZKi_prof = get_zk_iperp(psi_norm)
-              ZKe_prof = get_zk_eperp(psi_norm)
+              ZKi_prof = get_zk_iperp(psi_norm, y_g(ms,mt))
+              ZKe_prof = get_zk_eperp(psi_norm, y_g(ms,mt))
               dZKi_prof_drho = 0.d0
               dZKe_prof_drho = 0.d0
             endif
@@ -1262,14 +1283,14 @@ do i=1,n_vertex_max
                                  tanh((psi_norm-ZK_e_perp_num_tanh_psin)/ZK_e_perp_num_tanh_sig))
           else
             if (use_zkperp_times_density) then
-              ZK_prof = get_zkperp(psi_norm) * max(r0,zkperp_density_floor)
+              ZK_prof = get_zkperp(psi_norm, y_g(ms,mt)) * max(r0,zkperp_density_floor)
               if (r0 .gt. zkperp_density_floor) then
-                dZK_prof_drho = get_zkperp(psi_norm)
+                dZK_prof_drho = get_zkperp(psi_norm, y_g(ms,mt))
               else
                 dZK_prof_drho = 0.d0
               endif
             else
-              ZK_prof = get_zkperp(psi_norm)
+              ZK_prof = get_zkperp(psi_norm, y_g(ms,mt))
               dZK_prof_drho = 0.d0
             endif
             ZK_perp_num_psin = ZK_perp_num +                                                  &
@@ -1595,7 +1616,7 @@ do i=1,n_vertex_max
                          ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                          ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):		      
                          + fact_conservative_u * (                                                                           &
-                             - zeta * BigR * BigR**2 * delta_g(mp,var_rho,ms,mt) * (v_x * u0_x + v_y * u0_y)  * xjac         &
+                             - zeta * BigR * BigR**2 * delta_rho_g           * (v_x * u0_x + v_y * u0_y)      * xjac         &
                              - BigR**2 * (r0_x_hat * u0_y - r0_y_hat * u0_x) * (v_x * u0_x + v_y * u0_y)      * xjac * tstep &
                              + BigR * F0 * (r0 * vpar0_p + vpar0 * r0_p) * (v_x * u0_x + v_y * u0_y)          * xjac * tstep &
                              + BigR**2 * r0 * (vpar0_x * ps0_y - vpar0_y * ps0_x) * (v_x * u0_x + v_y * u0_y) * xjac * tstep &
@@ -1654,7 +1675,7 @@ do i=1,n_vertex_max
                        + v * (r0+alpha_e*rimp0) * rn0 * BigR * Sion_T                                                     * xjac * tstep * factor(var_rho,8) &
                        - v * (r0+alpha_e*rimp0) * (r0-rimp0) * BigR * Srec_T                                              * xjac * tstep * factor(var_rho,9) &
                        
-                       + zeta * v * delta_g(mp,var_rho,ms,mt) * BigR                                                      * xjac         * factor(var_rho,10)&
+                       + zeta * v * delta_rho_g * BigR                                                                    * xjac         * factor(var_rho,10)&
 
                        - D_perp_num_psin*(v_xx + v_x/Bigr + v_yy)*(r0_xx + r0_x/Bigr + r0_yy) * BigR                                 * xjac * tstep * factor(var_rho,11)&
 
@@ -1704,7 +1725,7 @@ do i=1,n_vertex_max
                                  ! New terms coming from -(\partial_t \rho + \nabla \cdot (\rho \mathbf{v})) \mathbf{v} in RHS of momentum equation
                                  ! (see wiki: https://www.jorek.eu/wiki/doku.php?id=model500_501_555#equations):
                                  + fact_conservative_u * (                                                 &
-                                     + zeta * v * delta_g(mp,var_rho,ms,mt) * vpar0 * F0**2 / BigR * xjac  &
+                                     + zeta * v * delta_rho_g               * vpar0 * F0**2 / BigR * xjac  &
                                      + v * (r0_x_hat * u0_y - r0_y_hat * u0_x)       * vpar0 * BB2 * xjac * tstep  &
                                      - v * F0 / BigR * (r0 * vpar0_p + r0_p * vpar0) * vpar0 * BB2 * xjac * tstep  &
                                      - v * r0 * (vpar0_x * ps0_y - vpar0_y * ps0_x)  * vpar0 * BB2 * xjac * tstep  &
@@ -1833,7 +1854,7 @@ do i=1,n_vertex_max
                             !============================End perpendicular viscous heating terms=================
 
                          + zeta * v * (r0_corr + rimp0_corr*alpha_i) * delta_g(mp,var_Ti,ms,mt) * BigR * xjac         * factor(var_Ti,9)   &
-                         + zeta * v * Ti0      * delta_g(mp,var_rho,ms,mt) * BigR                * xjac         * factor(var_Ti,9)   &
+                         + zeta * v * Ti0      * delta_rho_g * BigR                                    * xjac         * factor(var_Ti,9)   &
                          ! Energy exchange term
                          + v * BigR * dTi_e                                                            * xjac * tstep * factor(var_Ti,11)   &
                          ! heating  source for small temperatures
@@ -1913,7 +1934,7 @@ do i=1,n_vertex_max
                                    * ( v_x * ps0_y -  v_y * ps0_x                        ) * xjac * tstep * tstep * factor(var_Te,8 )&
   
                          + zeta * v * (r0_corr+rimp0_corr*alpha_e_bis) * delta_g(mp,var_Te,ms,mt)* BigR  * xjac         * factor(var_Te,10)  &
-                         + zeta * v * Te0      * delta_g(mp,var_rho,ms,mt) * BigR                * xjac         * factor(var_Te,10)  &
+                         + zeta * v * Te0      * delta_rho_g* BigR                                       * xjac         * factor(var_Te,10)  &
                          ! Energy exchange term
                          + v * BigR * dTe_i                                                      * xjac * tstep * factor(var_Te,11)  &
                          ! implicit heating source
@@ -1930,7 +1951,7 @@ do i=1,n_vertex_max
               !===================== Additional terms from ionization energy terms============
                          + (GAMMA-1.) * zeta * v * E_ion * delta_g(mp,var_rhoimp,ms,mt) *BigR            * xjac * factor(var_Te,10) &
                          + (GAMMA-1.) * zeta * v * dE_ion_dT * rimp0 * delta_g(mp,var_Te,ms,mt) *BigR    * xjac * factor(var_Te,10) &
-                         + (GAMMA-1.) * zeta * v * E_ion_bg * (delta_g(mp,var_rho,ms,mt) - delta_g(mp,var_rhoimp,ms,mt))*BigR * xjac * factor(var_Te,10) &
+                         + (GAMMA-1.) * zeta * v * E_ion_bg * (delta_rho_g - delta_g(mp,var_rhoimp,ms,mt))*BigR * xjac * factor(var_Te,10) &
 
                          + (GAMMA-1.) * v * rimp0 * dE_ion_dT * BigR**2 * ( Te0_s * u0_t - Te0_t * u0_s) * tstep * factor(var_Te,17)&
                          + (GAMMA-1.) * v * E_ion * BigR**2 * (rimp0_s * u0_t - rimp0_t * u0_s)          * tstep * factor(var_Te,17)&
@@ -2052,7 +2073,7 @@ do i=1,n_vertex_max
                                        * ( v_x * ps0_y -  v_y * ps0_x                        )  * xjac * tstep * tstep * factor(var_T,8 )&
                             
                              + zeta * v * (r0_corr + rimp0_corr * alpha_imp_bis) * delta_g(mp,var_T,ms,mt)   * BigR * xjac * factor(var_T,10) &
-                             + zeta * v * T0      * delta_g(mp,var_rho,ms,mt) * BigR            * xjac * factor(var_T,10)                     &
+                             + zeta * v * T0      * delta_rho_g * BigR            * xjac * factor(var_T,10)                     &
                              +implicit_heat_source*(gamma-1.d0)*v &
                              * (0.5d0*T_min_neg*(1 + exp( (min(T0,T_min_neg)-T_min_neg)/(0.5d0*T_min_neg) )) -min(T0,T_min_neg)) &
                              *                                                                                 xjac*tstep*BigR  *factor(var_T,20)& 
@@ -2068,7 +2089,7 @@ do i=1,n_vertex_max
                 !===================== Additional terms from ionization energy terms============
                              + (GAMMA-1.) * zeta * v * E_ion * delta_g(mp,var_rhoimp,ms,mt) *BigR            * xjac * factor(var_T,10) &
                              + (GAMMA-1.) * zeta * v * dE_ion_dT * rimp0 * delta_g(mp,var_T,ms,mt) *BigR     * xjac * factor(var_T,10) &
-                             + (GAMMA-1.) * zeta * v * E_ion_bg * (delta_g(mp,var_rho,ms,mt) - delta_g(mp,var_rhoimp,ms,mt))*BigR * xjac * factor(var_T,10) &
+                             + (GAMMA-1.) * zeta * v * E_ion_bg * (delta_rho_g - delta_g(mp,var_rhoimp,ms,mt))*BigR * xjac * factor(var_T,10) &
     
                              + (GAMMA-1.) * v * rimp0 * dE_ion_dT * BigR**2 * ( T0_s * u0_t - T0_t * u0_s)   * tstep * factor(var_T,17)&
                              + (GAMMA-1.) * v * E_ion * BigR**2 * (rimp0_s * u0_t - rimp0_t * u0_s)          * tstep * factor(var_T,17)&
@@ -2329,7 +2350,7 @@ do i=1,n_vertex_max
                   Bgrad_rhoimp_rhoimp   = ( rhoimp_x * ps0_y - rhoimp_y * ps0_x ) / BigR
                   Bgrad_rhoimp_rhoimp_n = ( F0 / BigR * rhoimp_p ) / BigR
                   Bgrad_vpar_psi      = ( vpar0_x  * psi_y - vpar0_y  * psi_x ) / BigR
-                  Bgrad_vpar_vpar       = ( vpar_x * ps0_y - vpar_y * ps0_y ) / BigR
+                  Bgrad_vpar_vpar       = ( vpar_x * ps0_y - vpar_y * ps0_x ) / BigR
 
                   BB2_psi            = 2.d0 * (psi_x * ps0_x + psi_y * ps0_y ) /BigR**2
 
@@ -5726,20 +5747,21 @@ end subroutine construct_pressure
 ! Subroutine which calculates radiation rates
 subroutine construct_radiation_parameters()
 
+  use mod_impurity, only: nimp_bg_density, radiation_function_linear
+
   implicit none
 
   ne_SI       = (r0_corr + alpha_e * rimp0_corr) * 1.d20 * central_density 
   Te_eV       = Te0/(EL_CHG*MU_ZERO*central_density*1.d20)       
   Te_corr_eV  = Te0_corr/(EL_CHG*MU_ZERO*central_density*1.d20)
 
+  frad_bg     = 0. 
+  dfrad_bg_dT = 0.
   ! --- Radiation from background impurity
   if (use_imp_adas .or. with_impurities) then  ! use open adas by default
-    frad_bg     = 0. 
-    dfrad_bg_dT = 0.
-
     do i_imp =1, n_adas
       if (i_imp == index_main_imp) cycle
-      r_imp_bg = nimp_bg(i_imp)/(1.d20 * central_density) ! Background impurity density in JOREK units     
+      r_imp_bg = nimp_bg_density(i_imp, psi_norm) / (1.d20 * central_density) ! Background impurity density in JOREK units     
       if (ne_SI > ne_SI_min .and. Te_eV > Te_eV_min .and. r_imp_bg > 0) then
         Lrad_imp_bg = 0.0
         dLrad_imp_bg_dT = 0.0
@@ -5761,7 +5783,7 @@ subroutine construct_radiation_parameters()
 
     end do
 
-  else
+  else if (sum(nimp_bg) > 1.d-16) then
 
     if ( trim(imp_type(1)) == 'Ar') then ! Hard-coded fitting exists for argon
       Arad_bg = 2.4d-31

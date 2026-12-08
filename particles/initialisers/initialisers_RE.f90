@@ -4,7 +4,8 @@ module initialisers_RE
   use mod_particle_types
   use mod_particle_sim
   use mod_rng
-  use initialisers_base
+  use mod_initialiser_functions, only: initialise_particles
+  use mod_spatial_pdf, only: spatial_pdf
   use constants, only: EL_CHG, ATOMIC_MASS_UNIT, SPEED_OF_LIGHT, MASS_ELECTRON, TWOPI
   use mod_pusher_tools, only: get_orthonormals
   use mod_coordinate_transforms, only: vector_cylindrical_to_cartesian
@@ -12,6 +13,8 @@ module initialisers_RE
   use phys_module, only: CENTRAL_DENSITY, CENTRAL_MASS, ATOMIC_MASS_UNIT, MU_ZERO
   use equil_info
   implicit none
+  private
+  public :: equilibrium_initialization
 
   !> ---------------------------------------------------------------------
   !> State of the kinetic RE drift-surface equilibrium initialization
@@ -39,7 +42,7 @@ module initialisers_RE
                                                         !< MUST match the equilibrium solver)
   real*8                      :: req_I_RE = 0.d0    !< RE current of the equilibrium [A]; the marker
                                                     !< weights are normalized to carry exactly this
-                                                    !< current (num_re is ignored for this init)
+                                                    !< current (n_particles_total is ignored for this init)
   real*8                      :: req_l_beam = 1.d0  !< beam-edge label (from the file; MUST match
                                                     !< the equilibrium solver)
   real*8                      :: req_l_beam_width = 0.1d0 !< beam-edge roll-off width (from the file)
@@ -79,158 +82,6 @@ module initialisers_RE
   logical                     :: req_cdf_ready = .false.
 
   contains
-
-! Quick and rough function to sample markers based on RZ-coordinates
-pure function RZ_pdf(var) result(p)
-  real*8, intent(in)  :: var(2) ! var(1)=j
-  real*8              :: p
-  real*8              :: minor_r
-  real*8              :: R_ax, Z_ax
-
-  R_ax = ES%R_axis
-  Z_ax = ES%Z_axis
-
-  minor_r = sqrt((var(1)-Z_ax)**2 + (var(2)-R_ax)**2)
-
-  p = 1 / (1 + minor_r)**2
-end function RZ_pdf
-
-pure function analytical_pdf(var) result(p)
-  real*8, intent(in)  :: var(2) ! var(1)=j
-  real*8              :: p
-  real*8              :: minor_r
-  real*8              :: nu
-  real*8              :: R_ax, Z_ax
-  real*8              :: LCFS_a
-
-  R_ax   = ES%R_axis
-  Z_ax   = ES%Z_axis
-  LCFS_a = ES%LCFS_a
-  nu     = 2.d0
-
-  minor_r = sqrt((var(1)-Z_ax)**2 + (var(2)-R_ax)**2)
-
-  p = (1.d0 - (minor_r/LCFS_a)**2)**nu
-
-end function analytical_pdf
-
-! Quick and rough function to sample markers proportionally to toroidal current density
-pure function current_pdf(var) result(p)
-  real*8, intent(in)  :: var(2) ! var(2)=j, var(1) = R
-  !real*8, intent(in)  :: var(1) ! var(1)=j
-  real*8              :: p
-  real*8              :: jzmin, jzmax 
-
-  !> temporarily hard coded, but should be able to be obtained from fluid restart file
-  jzmax = 3.0 / 10.0 !1.173 / 10
-  jzmin = 0.0001239 / 11.0 !0.0003166 / 11
-
-  p = (var(2)/var(1)-jzmin)/(jzmax-jzmin)
-
-end function current_pdf
-    
-subroutine basic_initialization(sim, group_num, rng, init_pdf, energy, pitch, std_energy)
-  use phys_module, only: tstep_particles
-  use mod_kinetic_relativistic
-  use mod_sampling, only: boxmueller_transform
-
-  type(particle_sim),                   intent(inout) :: sim
-  integer,                              intent(in)    :: group_num
-  class(type_rng),                      intent(in)    :: rng
-  character(len=50),                    intent(in)    :: init_pdf
-  real*8,                               intent(in)    :: energy, pitch ! Kinetic energy in units of eV and pitch
-  real*8,               optional,       intent(in)    :: std_energy
-  real*8,               allocatable                   :: p_tot(:), p_par(:), p_perp(:)
-  integer                                             :: j
-  real(kind=8)                                        :: psi, U, gyro_angle
-  real(kind=8),         dimension(3)                  :: E, B, B_cart, B_norm
-  real*8                                              :: e1(3), e2(3) 
-  integer                                             :: num_part
-  real*8,               allocatable                   :: ran_uniform(:), ran_gaussian(:)
-
-  select case (trim(init_pdf))
-    case ("RZ")
-      call initialise_particles(sim%groups(group_num)%particles, sim%fields%node_list, sim%fields%element_list, rng, variables=[-2,-1], transform=RZ_pdf)
-    case ("current")
-      call initialise_particles(sim%groups(group_num)%particles, sim%fields%node_list, sim%fields%element_list, rng, variables=[-1,var_zj], transform=current_pdf) 
-    case ("analytical")
-      call initialise_particles(sim%groups(group_num)%particles, sim%fields%node_list, sim%fields%element_list, rng, variables=[-2,-1], transform=analytical_pdf)
-    case default
-      if (sim%my_id == 0) then
-        write(*,*) "ERROR: ", trim(init_pdf), " is not a valid pdf/transform function for "
-        write(*,*) "  for group '", sim%groups(group_num)%id, "' when using the 'basic_initialization' function" 
-        endif
-      stop 1
-  end select
-
-  num_part = size(sim%groups(group_num)%particles,1) 
-
-  allocate(p_tot(num_part))
-  allocate(p_par(num_part))
-  allocate(p_perp(num_part))
-
-  ! Generate gassian distributed energy
-  if (present(std_energy)) then
-
-    allocate(ran_uniform(num_part + mod(num_part,2)))
-    allocate(ran_gaussian(num_part + mod(num_part,2)))
-
-    call random_number(ran_uniform)
-    ran_gaussian = boxmueller_transform(ran_uniform)
-
-    p_tot               = sqrt(((energy + std_energy*ran_gaussian(:num_part))*EL_CHG/SPEED_OF_LIGHT + MASS_ELECTRON*SPEED_OF_LIGHT)**2 - (MASS_ELECTRON*SPEED_OF_LIGHT)**2)/ATOMIC_MASS_UNIT ! [AMU*m/s]
-
-    deallocate(ran_uniform)
-    deallocate(ran_gaussian)
-
-  else
-
-    p_tot               = sqrt((energy*EL_CHG/SPEED_OF_LIGHT + MASS_ELECTRON*SPEED_OF_LIGHT)**2 - (MASS_ELECTRON*SPEED_OF_LIGHT)**2)/ATOMIC_MASS_UNIT ! [AMU*m/s]
-
-  end if
-
-  p_par               = pitch * p_tot
-  p_perp              = sqrt(p_tot**2 - p_par**2)
-
-  ! Set particle momentum
-  select type (particles => sim%groups(group_num)%particles)
-  type is (particle_kinetic_relativistic)
-    !$omp parallel do default(none) &
-    !$omp private(E, B, psi, U, B_cart, B_norm, e1, e2, gyro_angle, j) &
-    !$omp shared (sim, tstep_particles, p_par, p_perp, num_part)
-    do j=1,num_part
-
-      ! Extract magnetic field and convert to cartesian coordinates
-      call sim%fields%calc_EBpsiU(sim%time, particles(j)%i_elm, particles(j)%st, particles(j)%x(3), E, B, psi, U)
-      B_cart = vector_cylindrical_to_cartesian(particles(j)%x(3),B)
-
-      B_norm = B_cart/norm2(B_cart)
-
-      ! Generate perpendicular component based on sampled gyro angle
-      call get_orthonormals(B_norm, e1, e2)
-      call random_number(gyro_angle)
-      gyro_angle = gyro_angle * TWOPI
-
-      particles(j)%p = p_par(j) * B_norm + p_perp(j)*(e1*cos(gyro_angle) + e2*sin(gyro_angle))
-
-    end do
-    !$omp end parallel do 
-  type is (particle_gc_relativistic)
-    ! The sampled positions are guiding centers. Store signed parallel momentum and mu.
-    do j=1,num_part
-      if (particles(j)%i_elm <= 0) cycle
-      call sim%fields%calc_EBpsiU(sim%time, particles(j)%i_elm, particles(j)%st, particles(j)%x(3), E, B, psi, U)
-      particles(j)%p(1) = p_par(j)
-      particles(j)%p(2) = p_perp(j)**2 / (2.d0*sim%groups(group_num)%mass*norm2(B))
-    end do
-  end select
-
-  deallocate(p_tot)
-  deallocate(p_par)
-  deallocate(p_perp)
-
-end subroutine basic_initialization
-
 
 !> Read the per-class equilibrium data written by the kinetic RE
 !> drift-surface equilibrium solver (re_equilibrium.dat, format version 1).
@@ -471,10 +322,12 @@ end function req_nprof_eval
 !> the stationary drift-surface density n_s ~ Nprof(Ahat_s)/R, normalized
 !> to [0,1] with req_sup_pdf. Expects var(1) = R, var(2) = psi (from
 !> initialise_particles with variables=[-1, var_psi]).
-pure function re_eq_marker_pdf(var) result(p)
+pure function re_eq_marker_pdf(n, var, grad_var) result(p)
   implicit none
-  real*8, intent(in) :: var(2)
-  real*8             :: p, lhat
+  integer, intent(in) :: n
+  real*8, intent(in)  :: var(n), grad_var(3,n)
+  real*4             :: p
+  real*8             :: lhat
   ! Label parameters come from the req_act_* scalars, not from a class index:
   ! the continuous path samples per ALPHA STRATUM, which has no class.
   lhat = (req_act_alpha*var(1) - var(2) - req_act_A_axis) &
@@ -552,7 +405,7 @@ end function req_draw_pitch
 !> WEIGHTS: the marker weights are normalized such that the toroidal current
 !> carried by the markers, I = sum_p w_p q e v_phi,p / (2 pi R_p), equals
 !> EXACTLY the RE current I_RE of the equilibrium (read from
-!> re_equilibrium.dat). The namelist num_re is IGNORED for this
+!> re_equilibrium.dat). The namelist n_particles_total is IGNORED for this
 !> initialization: any mismatch between the marker current and the fluid
 !> equilibrium current makes the resistive term eta*(j - j_RE) nonzero and
 !> the coupled state decays away from the constructed equilibrium (observed
@@ -564,11 +417,12 @@ subroutine equilibrium_initialization(sim, group_num, rng)
   use mod_particle_group_id,   only: matching_part_config_indices
   use mod_particle_allocation, only: calc_n_particles_per_mpi_array
   implicit none
-  type(particle_sim), intent(inout) :: sim
+  class(particle_sim), intent(inout) :: sim
   integer,            intent(in)    :: group_num
   class(type_rng),    intent(in)    :: rng
 
   type(type_part_group_config)      :: config
+  type(spatial_pdf)                 :: marker_pdf
   integer, dimension(:), allocatable :: n_per_mpi
   integer :: n_global, n_local, i_glob_lo, s, j, i_lo, i_hi, ierr
   ! Population = class (discrete) or alpha stratum (continuous). Allocatable:
@@ -588,6 +442,8 @@ subroutine equilibrium_initialization(sim, group_num, rng)
   config = part_group_configs(matching_part_config_indices(group_num))
 
   call read_re_equilibrium_file(sim%my_id)
+  marker_pdf%f => re_eq_marker_pdf
+  marker_pdf%vars = [-1, var_psi]
 
   ! (the former hard cap of 1000 classes is gone: the population index array
   !  is allocatable, and the continuous path uses far more strata than that)
@@ -698,7 +554,7 @@ subroutine equilibrium_initialization(sim, group_num, rng)
     i_hi = min(pop_glob_lo(s),       i_glob_lo + n_local)    - i_glob_lo
     ! EVERY rank must reach the initialise_particles call below for EVERY
     ! population: it contains a COLLECTIVE MPI_Bcast of the random seed
-    ! (initialisers_base.f90:177). Populations are contiguous blocks of the
+    ! (in the spatial sampler). Populations are contiguous blocks of the
     ! GLOBAL marker index, so a rank whose local range misses this population
     ! would skip that Bcast while the others block in it -- a deadlock that
     ! only appears for n_mpi > 1 and is invisible on a single task.
@@ -714,8 +570,7 @@ subroutine equilibrium_initialization(sim, group_num, rng)
     ! --- positions: rejection sampling from Nprof(Ahat)/R
     req_sup_pdf = maxval(req_nprof) / R_min
     call initialise_particles(sim%groups(group_num)%particles(i_lo:i_hi),  &
-         sim%fields%node_list, sim%fields%element_list, rng,               &
-         variables=[-1, var_psi], transform=re_eq_marker_pdf)
+         sim%fields%node_list, sim%fields%element_list, rng, space_pdf=marker_pdf)
 
     ! --- momentum. Drawn SERIALLY into arrays rather than inside the OpenMP
     !     loop below: the draws must be reproducible and independent of the
@@ -903,8 +758,8 @@ subroutine equilibrium_initialization(sim, group_num, rng)
     write(*,'(A,ES13.5,A)') '  weights normalized to the equilibrium RE current I_RE = ', &
       req_I_RE, ' A'
     write(*,'(A,ES13.5)')   '  implied physical RE count sum(weights)         = ', w_factor
-    if (config%num_re .gt. 0.d0) then
-      write(*,'(A,ES10.2,A)') '  NOTE: part_group_configs%num_re (= ', config%num_re, &
+    if (config%n_particles_total .gt. 0.d0) then
+      write(*,'(A,ES10.2,A)') '  NOTE: part_group_configs%n_particles_total (= ', config%n_particles_total, &
         ') is IGNORED by the equilibrium initialization'
     endif
   endif
