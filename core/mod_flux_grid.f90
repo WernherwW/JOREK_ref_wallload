@@ -35,6 +35,12 @@ subroutine flux_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id
   integer                  :: list_to_be_refined(n_ref_list), n_to_be_refined    
   integer                  :: ierr
 
+  if (limiter_sol_grid .and. xpoint) then
+    if (my_id == 0) write(*,*) 'ERROR: limiter_sol_grid requires xpoint=.false.'
+    call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+    return
+  end if
+
   if (my_id == 0) then
 
     if (xpoint)  then
@@ -70,7 +76,7 @@ subroutine flux_grid(node_list, element_list, bnd_node_list, bnd_elm_list, my_id
     else ! (if xpoint)
       
       call grid_flux_surface(xpoint,xcase, node_list, element_list, surface_list, n_flux, n_tht,     &
-                             xr1, sig1, xr2, sig2,refinement)
+                             xr1, sig1, xr2, sig2, refinement, limiter_sol_grid)
       
       call plot_grid(node_list, element_list, bnd_elm_list, bnd_node_list, .true., .false.,'fluxsurface')
       

@@ -45,7 +45,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 R_Z_psi_bnd_file,                                   &
                 R_boundary, Z_boundary, psi_boundary, n_boundary,   &
                 extend_existing_grid, no_mach1_bc,                  &
-                grid_to_wall, RZ_grid_inside_wall, eqdsk_psi_fact,  &
+                grid_to_wall, limiter_sol_grid, RZ_grid_inside_wall, eqdsk_psi_fact,  &
                 RZ_grid_jump_thres, n_tht_equidistant,              &
                 n_ext_equidistant,                                  &
                 n_wall_blocks, n_ext_block, corner_block,           &

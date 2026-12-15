@@ -91,6 +91,7 @@ module phys_module
   logical :: bc_natural_open      !< use natural boundary conditions on the open fieldlines
   logical :: produce_live_data    !< Write data 'macroscopic_vars.dat' during the code run allowing to use plot_live_data.sh?
   logical :: grid_to_wall         !< extend the grid to a physical wall
+  logical :: limiter_sol_grid     !< use the namelist R-Z boundary for the limiter SOL grid
   logical :: RZ_grid_inside_wall  !< build the rectangular grid inside first wall
   real*8  :: RZ_grid_jump_thres   !< threshold to change R-resolution as RZ-grid gets sqeezed by limiter contour
   real*8  :: manipulate_psi_map(5,5) !< Option to manipulate Psi_boundary for the initial grid

@@ -342,7 +342,7 @@ mpi_required = 0
         endif
       else
         call grid_flux_surface(xpoint,xcase, node_list, element_list, surface_list, n_flux, n_tht, xr1,  &
-                               sig1, xr2, sig2, refinement)
+                               sig1, xr2, sig2, refinement, limiter_sol_grid)
       end if
 
     end if

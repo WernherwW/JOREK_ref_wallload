@@ -1,4 +1,5 @@
-subroutine grid_flux_surface(xpoint,xcase,node_list,element_list,surface_list,n_flux,n_tht,xr1,sig1,xr2,sig2,refinement)
+subroutine grid_flux_surface(xpoint,xcase,node_list,element_list,surface_list,n_flux,n_tht,xr1,sig1,xr2,sig2, &
+                             refinement,limiter_sol_grid)
 !------------------------------------------------------------------------
 ! subroutine calculates a new flux surface grid (adapted from HELENA20)
 !------------------------------------------------------------------------
@@ -7,14 +8,16 @@ use tr_module
 use data_structure
 use mod_neighbours, only: update_neighbours
 use mod_interp
-use phys_module, only: force_central_node, fix_axis_nodes, treat_axis
+use phys_module, only: force_central_node, fix_axis_nodes, treat_axis, &
+                       n_open, n_boundary, R_boundary, Z_boundary
+use mpi_mod
 use equil_info
 use mod_grid_conversions
 
 implicit none
 
 ! --- Routine parameters
-logical,                  intent(in)    :: xpoint, refinement
+logical,                  intent(in)    :: xpoint, refinement, limiter_sol_grid
 type (type_node_list),    intent(inout) :: node_list
 type (type_element_list), intent(inout) :: element_list
 type (type_surface_list), intent(inout) :: surface_list
@@ -69,6 +72,14 @@ surface_list%n_psi = n_flux - 1
 nrnew              = n_flux
 npnew              = n_tht
 
+if (limiter_sol_grid) then
+  nrnew = n_flux + n_open
+  if (n_flux < 2 .or. n_open < 2 .or. n_tht < 8) &
+    call limiter_grid_error('requires n_flux >= 2, n_open >= 2 and n_tht >= 8')
+  if (nrnew > n_nodes_max / npnew .or. nrnew-1 > n_elements_max / npnew) &
+    call limiter_grid_error('requested mesh exceeds the node or element capacity')
+endif
+
 n_max = n_degrees
 if (n_order .gt. 5) n_max = (5+1)**2 / 4 ! we don't care about derivatives >= 3...
 
@@ -81,6 +92,14 @@ call tr_allocate(tht_end,1,n_pieces_max,"tht_end",CAT_GRID)
 call tr_allocate(RRnew,1,n_max,1,nrnew*npnew,"RRnew",CAT_GRID)
 call tr_allocate(ZZnew,1,n_max,1,nrnew*npnew,"ZZnew",CAT_GRID)
 call tr_allocate(PSInew,1,n_max,1,nrnew*npnew,"PSInew",CAT_GRID)
+
+RRnew = 0.d0
+ZZnew = 0.d0
+PSInew = 0.d0
+
+if (limiter_sol_grid) then
+  call build_limiter_coordinates()
+else
 
 s_values = 0.d0
 call meshac2(surface_list%n_psi+1,s_values,xr1,xr2,sig1,sig2,0.6d0,1.0d0)
@@ -103,10 +122,6 @@ do i=1,surface_list%n_psi
 enddo
 radius(1)     = 0.d0
 psi_values(1) = ES%psi_axis
-
-RRnew(1:n_max,1:nrnew*npnew)  = 0.d0
-ZZnew(1:n_max,1:nrnew*npnew)  = 0.d0
-PSInew(1:n_max,1:nrnew*npnew) = 0.d0
 
 call find_flux_surfaces(my_id,xpoint,xcase,node_list,element_list,surface_list)
 call plot_flux_surfaces(node_list,element_list,surface_list,.true.,1,xpoint,xcase)
@@ -395,6 +410,8 @@ do j=1,npnew
 enddo
 
 
+endif
+
 !----------------------------- empty old nodes/elements
 
 do i=1,n_nodes_max
@@ -660,4 +677,177 @@ if ( (n_order .ge. 5) .and. fix_axis_nodes) call set_high_order_sizes_on_axis(no
 
 call update_neighbours(node_list,element_list, force_rtree_initialize=.true.)
 return
+
+contains
+
+subroutine build_limiter_coordinates()
+  ! Invert equilibrium flux along rays from the axis. Smoothly limit the
+  ! requested flux as a row approaches the wall, then put the last row on it.
+  integer :: row, col, edge, next_edge, left_col, right_col, inner, outer, idx, step
+  real*8 :: origin(2), first(2), segment(2), ray(2), det, fraction, distance
+  real*8 :: wall_distance(npnew), wall_label(npnew), direction(2,npnew)
+  real*8 :: point(3,nrnew,npnew), radial(3,nrnew,npnew), tangent(3), mixed(3)
+  real*8 :: delta_psi, wall_min, wall_max, angle, wall_slope, ray_tangent(2)
+  real*8 :: desired, cap, width, target, lower, upper, label, progress, psi, winding
+  integer :: wall_orientation
+
+  if (n_boundary < 3 .or. n_boundary > size(R_boundary)) &
+    call limiter_grid_error('requires a first-wall contour in R_boundary and Z_boundary')
+
+  origin = [ES%R_axis, ES%Z_axis]
+  delta_psi = ES%psi_bnd - ES%psi_axis
+  if (abs(delta_psi) <= tiny(delta_psi)) call limiter_grid_error('invalid equilibrium flux range')
+
+  ! Strictly star-shaped contours have one consistently oriented crossing
+  ! per ray. A repeated final vertex is harmless.
+  wall_orientation = 0
+  winding = 0.d0
+  do edge = 1, n_boundary
+    next_edge = mod(edge,n_boundary) + 1
+    first = [R_boundary(edge), Z_boundary(edge)] - origin
+    segment = [R_boundary(next_edge), Z_boundary(next_edge)] - origin - first
+    if (norm2(segment) <= 1.d-12) cycle
+    det = cross(first,segment)
+    if (abs(det) <= 1.d-12) call limiter_grid_error('wall must be strictly star-shaped about the magnetic axis')
+    if (wall_orientation == 0) wall_orientation = int(sign(1.d0,det))
+    if (wall_orientation*det <= 0.d0) &
+      call limiter_grid_error('wall must be strictly star-shaped about the magnetic axis')
+    winding = winding + atan2(det,dot_product(first,first+segment))
+  enddo
+  if (abs(abs(winding)-2.d0*PI) > 1.d-8) call limiter_grid_error('invalid first-wall contour')
+
+  do col = 1, npnew
+    angle = 2.d0*PI*(col-1)/npnew
+    ray = [cos(angle),sin(angle)]
+    direction(:,col) = ray
+    wall_distance(col) = huge(1.d0)
+    do edge = 1, n_boundary
+      next_edge = mod(edge,n_boundary) + 1
+      first = [R_boundary(edge), Z_boundary(edge)] - origin
+      segment = [R_boundary(next_edge), Z_boundary(next_edge)] - origin - first
+      det = cross(ray,segment)
+      if (abs(det) <= 1.d-14) cycle
+      fraction = cross(first,ray)/det
+      distance = cross(first,segment)/det
+      if (fraction < -1.d-10 .or. fraction > 1.d0+1.d-10 .or. distance <= 0.d0) cycle
+      wall_distance(col) = min(wall_distance(col),distance)
+    enddo
+    if (wall_distance(col) == huge(1.d0)) call limiter_grid_error('ray did not intersect the wall')
+    point(1:2,nrnew,col) = origin + direction(:,col)*wall_distance(col)
+
+    ! Evaluate just inside the contour to accommodate point-location
+    ! tolerances at the source-grid boundary.
+    wall_label(col) = 0.d0
+    do step = 1, 16
+      distance = wall_distance(col)*(1.d0-1.d-8)*step/16.d0
+      psi = limiter_psi(origin+ray*distance)
+      label = (psi-ES%psi_axis)/delta_psi
+      if (label <= wall_label(col)) call limiter_grid_error('equilibrium flux must increase outwards along each ray')
+      wall_label(col) = label
+    enddo
+    point(3,nrnew,col) = psi
+    wall_label(col) = sqrt(wall_label(col))
+  enddo
+
+  wall_min = minval(wall_label)
+  wall_max = maxval(wall_label)
+  if (wall_max-wall_min <= 1.d-6*wall_max) call limiter_grid_error('first wall has no resolved SOL flux range')
+  write(*,*) 'Limiter SOL grid: sampled first-wall flux range (normalized): ', wall_min**2, wall_max**2
+
+  do col = 1, npnew
+    ray = direction(:,col)
+    point(:,1,col) = [origin, ES%psi_axis]
+    lower = 0.d0
+    do row = 2, nrnew-1
+      progress = real(row-1,8)/real(nrnew-1,8)
+      if (row <= n_flux) then
+        desired = wall_min*real(row-1,8)/real(n_flux-1,8)
+      else
+        desired = wall_min + (wall_max-wall_min)*real(row-n_flux,8)/real(n_open,8)
+      endif
+      ! Reserve space between rows and round the transition into the cap.
+      cap = wall_label(col)*(0.9d0+0.1d0*progress)
+      width = 0.04d0*wall_label(col)
+      target = min(desired,cap)
+      if (abs(desired-cap) < width) target = target - (width-abs(desired-cap))**2/(4.d0*width)
+      upper = wall_distance(col)*(1.d0-1.d-8)
+      do step = 1, 36
+        distance = (lower+upper)*0.5d0
+        psi = limiter_psi(origin+ray*distance)
+        if ((psi-ES%psi_axis)/delta_psi < target**2) then
+          lower = distance
+        else
+          upper = distance
+        endif
+      enddo
+      distance = (lower+upper)*0.5d0
+      point(:,row,col) = [origin+ray*distance, ES%psi_axis+delta_psi*target**2]
+      lower = distance
+    enddo
+  enddo
+
+  do col = 1, npnew
+    do row = 1, nrnew
+      inner = max(1,row-1)
+      outer = min(nrnew,row+1)
+      radial(:,row,col) = (point(:,outer,col)-point(:,inner,col))/(2*(outer-inner))
+      ! Limit overshoot where the radial spacing changes rapidly.
+      distance = huge(1.d0)
+      if (row > 1) distance = norm2(point(1:2,row,col)-point(1:2,inner,col))
+      if (row < nrnew) distance = min(distance,norm2(point(1:2,outer,col)-point(1:2,row,col)))
+      if (distance <= 1.d-10) call limiter_grid_error('radial nodes have collapsed')
+      radial(:,row,col) = radial(:,row,col)*min(1.d0,distance/(2.d0*norm2(radial(1:2,row,col))))
+    enddo
+    radial(3,1,col) = 0.d0
+  enddo
+
+  do col = 1, npnew
+    left_col = mod(col+npnew-2,npnew)+1
+    right_col = mod(col,npnew)+1
+    ray = direction(:,col)
+    wall_slope = (wall_distance(right_col)-wall_distance(left_col))/(4.d0*wall_distance(col))
+    wall_slope = max(-0.125d0,min(0.125d0,wall_slope))
+    ray_tangent = wall_slope*ray + (PI/npnew)*[-ray(2),ray(1)]
+    do row = 1, nrnew
+      idx = (row-1)*npnew+col
+      ! Use a common tangent direction on each ray, scaled by the local
+      ! radius. Independently differenced rows can cross near the wall cap.
+      tangent(1:2) = norm2(point(1:2,row,col)-origin)*ray_tangent
+      mixed(1:2) = norm2(radial(1:2,row,col))*ray_tangent
+      tangent(3) = (point(3,row,right_col)-point(3,row,left_col))/4.d0
+      mixed(3) = (radial(3,row,right_col)-radial(3,row,left_col))/4.d0
+      RRnew(1:4,idx) = [point(1,row,col),radial(1,row,col),tangent(1),mixed(1)]
+      ZZnew(1:4,idx) = [point(2,row,col),radial(2,row,col),tangent(2),mixed(2)]
+      PSInew(1:4,idx) = [point(3,row,col),radial(3,row,col),tangent(3),mixed(3)]
+    enddo
+  enddo
+end subroutine build_limiter_coordinates
+
+real*8 function cross(a,b)
+  real*8, intent(in) :: a(2), b(2)
+  cross = a(1)*b(2)-a(2)*b(1)
+end function cross
+
+real*8 function limiter_psi(rz)
+  real*8, intent(in) :: rz(2)
+  real*8 :: r_out, z_out, s, t, derivatives(5)
+  integer :: elm, status
+  elm = ES%i_elm_axis
+  call find_RZ(node_list,element_list,rz(1),rz(2),r_out,z_out,elm,s,t,status)
+  if (status /= 0) then
+    write(*,*) 'First-wall grid point lookup failed at R,Z: ',rz
+    call limiter_grid_error('source equilibrium grid must cover the first wall')
+  endif
+  call interp(node_list,element_list,elm,1,1,s,t,limiter_psi, &
+              derivatives(1),derivatives(2),derivatives(3),derivatives(4),derivatives(5))
+end function limiter_psi
+
+subroutine limiter_grid_error(message)
+  character(*), intent(in) :: message
+  integer :: ierr
+  write(*,*) 'ERROR in limiter_sol_grid: ',message
+  call MPI_Abort(MPI_COMM_WORLD,1,ierr)
+  stop 1
+end subroutine limiter_grid_error
+
 end subroutine grid_flux_surface

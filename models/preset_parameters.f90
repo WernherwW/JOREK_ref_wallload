@@ -693,6 +693,7 @@ subroutine preset_parameters
   fix_axis_nodes     = .false.              ! Fix t-derivative and cross st-derivative on axis to avoid noise
   
   grid_to_wall       = .false.              ! extend the grid to a physical wall
+  limiter_sol_grid   = .false.
   RZ_grid_inside_wall= .false.              ! build the rectangular grid inside first wall
   RZ_grid_jump_thres = 0.85                 ! threshold for jump of R-resolution as RZ-grid gets squeezed by limiter contour
   

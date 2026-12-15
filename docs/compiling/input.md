@@ -103,6 +103,7 @@ render_with_liquid: false
 | **bc_natural_open** | .false. | use natural boundary conditions on the open fieldlines | x | x | x | x | x | x | x | x |
 | **produce_live_data** | .true. | Write data 'macroscopic_vars.dat' during the code run allowing to use plot_live_data.sh? | x | x | x | x | x | x | x | x |
 | **grid_to_wall** | .false. | extend the grid to a physical wall | x | x | x | x | x | x | x | x |
+| **limiter_sol_grid** | .false. | Experimental limiter SOL mesh for xpoint=.false. Use n_boundary, R_boundary and Z_boundary for the ordered first-wall contour. | x | x | x | x | x | x | x | x |
 | **RZ_grid_inside_wall** | .false. | build the rectangular grid inside first wall |  |  |  | x | x | x | x | x |
 | **RZ_grid_jump_thres** | 0.85 | threshold to change R-resolution as RZ-grid gets sqeezed by limiter contour |  |  |  | x | x | x | x | x |
 | **manipulate_psi_map** | 0. 99. 99. 0.1 0.1 | Option to manipulate Psi_boundary for the initial grid | x | x | x | x | x | x | x | x |

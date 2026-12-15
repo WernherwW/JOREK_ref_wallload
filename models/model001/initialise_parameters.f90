@@ -59,7 +59,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 n_tor_fft_thresh,                                   &
                 refinement, force_central_node,                     &
                 fix_axis_nodes,                                     &
-                grid_to_wall, use_strumpack,                        &
+                grid_to_wall, limiter_sol_grid, use_strumpack,                        &
                 adaptive_time, equil, bench_without_plot,           &
                 eta_T_dependent, visco_T_dependent,                 &
                 heatsource_psin, heatsource_sig,                    &

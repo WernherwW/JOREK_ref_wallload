@@ -62,7 +62,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 n_jropes,                                           &
                 R_jropes, Z_jropes, w_jropes, current_jropes,       &
                 extend_existing_grid, no_mach1_bc,                  &
-                grid_to_wall, RZ_grid_inside_wall, eqdsk_psi_fact,  &
+                grid_to_wall, limiter_sol_grid, RZ_grid_inside_wall, eqdsk_psi_fact,  &
                 RZ_grid_jump_thres,                                 &
                 n_wall_blocks, n_ext_block, corner_block,           &
                 n_ext_equidistant,                                  &

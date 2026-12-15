@@ -881,6 +881,7 @@ write(*,'(1x,a)',advance='no') ' USE_DOMM            : '
   write(*,LOGI_FMT) 'refinement            ', refinement
   write(*,LOGI_FMT) 'force_central_node    ', force_central_node
   write(*,LOGI_FMT) 'grid_to_wall          ', grid_to_wall
+  write(*,LOGI_FMT) 'limiter_sol_grid      ', limiter_sol_grid
   write(*,LOGI_FMT) 'adaptive_time         ', adaptive_time
   write(*,LOGI_FMT) 'equil                 ', equil
   write(*,LOGI_FMT) 'bench_without_plot    ', bench_without_plot

@@ -11,10 +11,11 @@ implicit none
 include 'dmumps_struc.h'        ! MUMPS include files defining its datastructure
 
 interface
-  subroutine grid_flux_surface(xpoint,xcase,node_list,element_list,surface_list,n_flux,n_tht,xr1,sig1,xr2,sig2,refinement)
+  subroutine grid_flux_surface(xpoint,xcase,node_list,element_list,surface_list,n_flux,n_tht,xr1,sig1,xr2,sig2, &
+                               refinement,limiter_sol_grid)
     use data_structure
     ! --- Routine parameters
-    logical,                  intent(in)    :: xpoint, refinement
+    logical,                  intent(in)    :: xpoint, refinement, limiter_sol_grid
     type (type_node_list),    intent(inout) :: node_list
     type (type_element_list), intent(inout) :: element_list
     type (type_surface_list), intent(inout) :: surface_list
@@ -227,7 +228,8 @@ subroutine default_flux_grid(node_list, element_list, npol)
 
   ! Set parameters for making flux grid
   call grid_flux_surface(.false., 0, node_list, element_list, &
-      surface_list, n_flux=30, n_tht=npol, xr1=xr1, sig1=sig1, xr2=xr2, sig2=sig2, refinement=.false.)
+      surface_list, n_flux=30, n_tht=npol, xr1=xr1, sig1=sig1, xr2=xr2, sig2=sig2, refinement=.false., &
+      limiter_sol_grid=.false.)
 end subroutine default_flux_grid
 
 

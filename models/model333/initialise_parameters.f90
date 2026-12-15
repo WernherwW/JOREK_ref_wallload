@@ -81,7 +81,7 @@ namelist /in1/  tstep, nstep, tstep_n, nstep_n,                     &
                 use_pastix, use_murge, use_murge_element, use_wsmp, &
                 refinement, force_central_node,                     &
                 fix_axis_nodes,                                     &
-                grid_to_wall, RZ_grid_inside_wall, eqdsk_psi_fact,  &
+                grid_to_wall, limiter_sol_grid, RZ_grid_inside_wall, eqdsk_psi_fact,  &
                 RZ_grid_jump_thres,                                 &
                 adaptive_time, equil, bench_without_plot,           &
                 eta_T_dependent, visco_T_dependent,                 &
