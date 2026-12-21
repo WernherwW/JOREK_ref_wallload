@@ -242,10 +242,7 @@ contains
   
       do j=1,size(particles,1)
         do k=1,nstep_part_adj
-          if (particles(j)%i_elm .le. 0) then
-            particles(j)%i_elm = 0
-            exit
-          endif
+          if (particles(j)%i_elm .le. 0) exit
   
           call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
           call mode_moivre(particles(j)%x(3), HZ)
@@ -353,11 +350,8 @@ contains
           enddo
   
           call volume_preserving_push_jorek(particles(j),sim%fields,sim%groups(group_num)%mass,sim%time,tstep_part_adj,ifail)
-          if (particles(j)%i_elm .le. 0) then
-            particles(j)%i_elm = 0
-            exit
-          endif
-
+  
+  
         end do !< steps
       end do !< particles
       !$omp end parallel do 
@@ -453,10 +447,7 @@ contains
     do j=1,size(particles,1)
 
         do k=1,nstep_part_adj
-          if (particles(j)%i_elm .le. 0) then
-            particles(j)%i_elm = 0
-            exit
-          endif
+          if (particles(j)%i_elm .le. 0) exit
 
             call basisfunctions(particles(j)%st(1), particles(j)%st(2), HH, HH_s, HH_t)
             call mode_moivre(particles(j)%x(3), HZ)
@@ -530,10 +521,6 @@ contains
 
             call runge_kutta_fixed_dt_gc_push_jorek(sim%fields,sim%time,tstep_part_adj, &
               sim%groups(group_num)%mass,particles(j)) !< push in jorek fields
-            if (particles(j)%i_elm .le. 0) then
-              particles(j)%i_elm = 0
-              exit
-            endif
 
         end do !< time steps
       end do !< particles
