@@ -153,7 +153,11 @@ do while (.not. sim%stop_now .and. .not. fields_exhausted .and. sim%time < event
              t_particle = sim%time+real(k,8)*push_dt
              call runge_kutta_fixed_dt_gc_push_jorek(sim%fields,t_particle,push_dt, &
                   sim%groups(i)%mass,particles(j))
-             if (particles(j)%i_elm .le. 0) exit
+             ! A negative mesh index from the pusher is not a wall hit.
+             if (particles(j)%i_elm .le. 0) then
+                particles(j)%i_elm = 0
+                exit
+             end if
              call mod_wall_collision_check(pos_prev, particles(j)%x, wall, wall_id, wall_pos, iangle(i,j))
              if(wall_id .gt. 0) then
                 particles(j)%x      = wall_pos
@@ -176,7 +180,11 @@ do while (.not. sim%stop_now .and. .not. fields_exhausted .and. sim%time < event
 
              t_particle = sim%time+real(k,8)*push_dt
              call volume_preserving_push_jorek(particles(j),sim%fields,sim%groups(i)%mass,t_particle,push_dt,ifail)
-             if (particles(j)%i_elm .le. 0) exit
+             ! A negative mesh index from the pusher is not a wall hit.
+             if (particles(j)%i_elm .le. 0) then
+                particles(j)%i_elm = 0
+                exit
+             end if
              call mod_wall_collision_check(pos_prev, particles(j)%x, wall, wall_id, wall_pos, iangle(i,j))
              if(wall_id .gt. 0) then
                 particles(j)%x      = wall_pos
