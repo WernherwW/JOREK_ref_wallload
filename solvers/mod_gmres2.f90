@@ -31,7 +31,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
   integer :: my_id, my_id_n, n_cpu, ierr
   integer :: MPI_GLOB, MPI_COMM_N
 
-  external :: dcopy, daxpby, daxpy, dgemv, dscal, dtrsv
+  external :: dcopy, daxpy, dgemv, dscal, dtrsv
   real(kind=8), external :: dnrm2, ddot
 
   MPI_GLOB   = a_mat%comm
@@ -70,7 +70,7 @@ subroutine gmres2_driver(a_mat,b,x,n,solver)
     call prec(solver, V(1:n), V(1:n), n, MPI_GLOB, MPI_COMM_N)
 
     ! --- v_1 = b - v_1 (Preconditioned residual) ---
-    call daxpby(n, 1.d0, b_prec(1:n), 1, -1.d0, V(1:n), 1)
+    V(1:n) = b_prec(1:n) - V(1:n)
 
     ! --- rho = ||v_1||_2 ---
     rho = dnrm2(n, V(1:n), 1)
