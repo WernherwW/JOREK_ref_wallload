@@ -26,7 +26,6 @@ module mod_expression
   use mod_impurity, only: radiation_function, radiation_function_linear
   use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
   use mod_plasma_functions
-  use mod_coupling_settings, only: use_rep_gc
   use coupling_variables, only: P_par_idx_kin, P_perp_idx_kin, j_Phi_idx_kin
 
   implicit none
@@ -1964,8 +1963,7 @@ module mod_expression
               case ( 'P_par_re' )
                 i_rep = rep_slot(expr_rep_ppar_idx, P_par_idx_kin)
                 if ( i_rep .gt. 0 ) then
-                  res = aux(i_rep) / fact_mu_zero
-                  if (.not. use_rep_gc) res = res / R
+                  res = aux(i_rep) / R / fact_mu_zero
                 else
                   call warn_rep_unresolved('P_par_re')
                   res = 0.d0
@@ -1974,8 +1972,7 @@ module mod_expression
               case ( 'P_perp_re' )
                 i_rep = rep_slot(expr_rep_pperp_idx, P_perp_idx_kin)
                 if ( i_rep .gt. 0 ) then
-                  res = aux(i_rep) / fact_mu_zero
-                  if (.not. use_rep_gc) res = res / R**2
+                  res = aux(i_rep) / R**2 / fact_mu_zero
                 else
                   call warn_rep_unresolved('P_perp_re')
                   res = 0.d0

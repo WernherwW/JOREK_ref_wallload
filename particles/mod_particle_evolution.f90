@@ -497,10 +497,12 @@ contains
                           * (miu(2))* MU_ZERO * particles(j)%x(1)
                 miu_phi  = -HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
                           * (miu(3))* MU_ZERO * particles(j)%x(1)
+                ! Match the full-orbit pressure moments used by the parallel filter.
                 presure_perp = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
-                            * (Bn * particles(j)%p(2) *  sim%groups(group_num)%mass*ATOMIC_MASS_UNIT**2/gamma_m)* MU_ZERO
+                            * (Bn * particles(j)%p(2) *  sim%groups(group_num)%mass*ATOMIC_MASS_UNIT**2/gamma_m) &
+                            * MU_ZERO * particles(j)%x(1)**2
                 presure_par = HH(m,n) * sim%fields%element_list%element(particles(j)%i_elm)%size(m,n) * particles(j)%weight &
-                            * (particles(j)%p(1)**2/gamma_m*ATOMIC_MASS_UNIT**2)* MU_ZERO
+                            * (particles(j)%p(1)**2/gamma_m*ATOMIC_MASS_UNIT**2)* MU_ZERO * particles(j)%x(1)
 
 
                 do i_tor = 1,n_tor

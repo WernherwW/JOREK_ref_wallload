@@ -737,11 +737,10 @@ do i=1,n_vertex_max
           if (use_rep .or. use_rep_gc) then
             aux_P_par_re  = (-x_t(ms,mt)*eq_aux_s(mp,P_par_idx_kin,ms,mt) + x_s(ms,mt)*eq_aux_t(mp,P_par_idx_kin,ms,mt))/xjac
             aux_P_perp_re = (-x_t(ms,mt)*eq_aux_s(mp,P_perp_idx_kin,ms,mt) + x_s(ms,mt)*eq_aux_t(mp,P_perp_idx_kin,ms,mt))/xjac
-            ! Only rep projects R*P_par and R**2*P_perp. R is constant in the Z derivative.
-            if (use_rep) then
-              aux_P_par_re = aux_P_par_re / BigR
-              aux_P_perp_re = aux_P_perp_re / BigR**2
-            endif
+            ! Both RE schemes project R*P_par and R**2*P_perp. Since dR/dZ = 0,
+            ! remove the radial factors after taking the Z derivatives.
+            aux_P_par_re = aux_P_par_re / BigR
+            aux_P_perp_re = aux_P_perp_re / BigR**2
             aux_jre = eq_aux_g(mp,j_Phi_idx_kin,ms,mt)
             if (use_rep_gc) then
               curl_mag3 = (-y_t(ms,mt)*eq_aux_s(mp,M_z_idx_kin,ms,mt) + y_s(ms,mt)*eq_aux_t(mp,M_z_idx_kin,ms,mt) &
