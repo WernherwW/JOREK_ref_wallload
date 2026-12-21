@@ -26,6 +26,7 @@ module mod_expression
   use mod_impurity, only: radiation_function, radiation_function_linear
   use mod_atomic_coeff_deuterium, only : atomic_coeff_deuterium
   use mod_plasma_functions
+  use mod_coupling_settings, only: use_rep_gc
   use coupling_variables, only: P_par_idx_kin, P_perp_idx_kin, j_Phi_idx_kin
 
   implicit none
@@ -1947,7 +1948,10 @@ module mod_expression
               !     model600/mod_elt_matrix_fft.f90 -- so currdens_re is the
               !     exact per-point analogue of currdens above and the two may
               !     be differenced directly. P_par/P_perp take the same
-              !     1/mu_zero factor as J (see fact_mu_zero).
+              !     1/mu_zero factor as J (see fact_mu_zero), and additionally
+              !     have the deposition's R / R^2 normalization removed, so
+              !     these report the PHYSICAL pressures -- matching what
+              !     mod_elt_matrix_fft reconstructs for the force term.
               case ( 'currdens_re' )
                 i_rep = rep_slot(expr_rep_jphi_idx, j_Phi_idx_kin)
                 if ( i_rep .gt. 0 ) then
@@ -1961,6 +1965,7 @@ module mod_expression
                 i_rep = rep_slot(expr_rep_ppar_idx, P_par_idx_kin)
                 if ( i_rep .gt. 0 ) then
                   res = aux(i_rep) / fact_mu_zero
+                  if (.not. use_rep_gc) res = res / R
                 else
                   call warn_rep_unresolved('P_par_re')
                   res = 0.d0
@@ -1970,6 +1975,7 @@ module mod_expression
                 i_rep = rep_slot(expr_rep_pperp_idx, P_perp_idx_kin)
                 if ( i_rep .gt. 0 ) then
                   res = aux(i_rep) / fact_mu_zero
+                  if (.not. use_rep_gc) res = res / R**2
                 else
                   call warn_rep_unresolved('P_perp_re')
                   res = 0.d0

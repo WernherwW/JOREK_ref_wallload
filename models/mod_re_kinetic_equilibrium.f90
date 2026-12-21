@@ -47,10 +47,12 @@ private
 ! --- namelist parameters
 public :: re_kinetic_equilibrium, re_eq_dist_file, re_eq_dist_format,          &
           re_eq_q_file, re_eq_match_mode, re_eq_map_mode,                      &
+          re_eq_nprof_file,                                                    &
           re_eq_I_RE,                                                          &
           re_eq_xi_min, re_eq_alpha_out, re_eq_tol_q, re_eq_tol_q_soft,        &
           re_eq_edge_taper, re_eq_l_beam, re_eq_l_beam_width,                  &
           re_eq_ratio_clamp, re_eq_absorbing_edge, re_eq_op_lambda,             &
+          re_eq_smooth_len,                                                    &
           re_eq_lcfs_a, re_eq_lcfs_kappa,                                      &
           re_eq_max_it_out, re_eq_n_l, re_eq_n_q_levels,                       &
           re_eq_finite_pitch,                                                  &
@@ -74,6 +76,17 @@ logical            :: re_kinetic_equilibrium = .false. !< master switch: RE drif
 character(len=256) :: re_eq_dist_file   = 'none'      !< RE momentum distribution table
 character(len=32)  :: re_eq_dist_format = 'ekin_xi_w' !< table format (see re_eq_read_distribution)
 character(len=256) :: re_eq_q_file      = 'none'      !< target q profile table: psihat_n, q_t
+character(len=256) :: re_eq_nprof_file  = 'none'      !< optional INITIAL GUESS of the RE profile: two
+                                                      !< columns Psi_N, n_RE (flux-surface average, in
+                                                      !< JOREK units, e.g. jorek2_postproc 'expressions
+                                                      !< Psi_N nre' + 'average' of a fluid RE run; '#'
+                                                      !< lines skipped). The JOREK-unit density is
+                                                      !< constant on a flux surface (SI = it / R), the
+                                                      !< same form as w*Nprof/R, so Nprof(l) ~ n_RE(Psi_N
+                                                      !< = l). Only the SHAPE is used; the label is
+                                                      !< identified with Psi_N, exact for a negligible
+                                                      !< drift shift. 'none' (default): cylindrical
+                                                      !< guess from the target q.
 character(len=16)  :: re_eq_match_mode  = 'full_q'    !< 'full_q': match q_t incl. amplitude, I_RE is an output;
                                                       !< 'q_shape': match the shape at prescribed re_eq_I_RE
 character(len=16)  :: re_eq_map_mode    = 'contour'   !< label map Ahat<->psihat: 'contour' (default;
@@ -87,7 +100,9 @@ real*8             :: re_eq_I_RE        = 0.d0        !< prescribed RE current [
                                                       !< total-current constraint in full_q mode: when
                                                       !< nonzero it is held EXACTLY at every inner Picard
                                                       !< iteration by re_eq_rescale_current
-real*8             :: re_eq_xi_min      = 0.9d0       !< minimum |pitch|; abort below (trapped REs out of scope)
+real*8             :: re_eq_xi_min      = 0.9d0       !< pitch validity threshold (diagnostic only): classes with
+                                                      !< |xi| below it are kept, treated as passing, and the share
+                                                      !< of RE current they carry is reported with a warning
 ! --- continuous avalanche distribution (re_eq_dist_format = 'avalanche').
 !     Embreus et al., J. Plasma Phys. 84 (2018) 905840519, eq. (2.17):
 !       f_RE(p,xi) ~ A(p) exp[-gamma/gamma_0 - A(p)(1+xi)] / (p^2 (1-e^{-2A}))
@@ -160,8 +175,15 @@ logical            :: re_eq_absorbing_edge = .true.   !< force Nprof(Ahat = 1) =
                                                       !< only acts for lraw > 1, and re_eq_nprof_eval
                                                       !< clips to [0,1], so once Nprof(1) = 0 the source
                                                       !< already vanishes at and beyond Ahat = 1.
-real*8             :: re_eq_lcfs_a      = -1.d0       !< FREE BOUNDARY ONLY: target LCFS minor
-                                                      !< radius [m]. When set (> 0) the outer loop
+real*8             :: re_eq_lcfs_a      = -1.d0       !< target LCFS minor radius [m]. Two roles:
+                                                      !< (1) BOTH phases: when set it replaces amin as
+                                                      !< the plasma length scale of the solver (initial
+                                                      !< Nprof guess, drift-axis fit radius, printed
+                                                      !< d_s) -- with an R_Z_psi_bnd_file amin scales
+                                                      !< the DOMAIN boundary, not the plasma; see
+                                                      !< re_eq_a_scale.
+                                                      !< (2) FREE BOUNDARY ONLY, size target: when set
+                                                      !< (> 0) the outer loop
                                                       !< trims R_axis_ref until the measured LCFS_a
                                                       !< reaches it, so the beam has the same size
                                                       !< -- and hence the same q profile -- at any
@@ -197,6 +219,20 @@ real*8             :: re_eq_lcfs_kappa  = -1.d0       !< FREE BOUNDARY ONLY: tar
 real*8             :: re_eq_op_lambda   = 1.d-2       !< smoothness regularization of the 'operator'
                                                       !< transplant variant (damped least squares on the
                                                       !< relative Nprof correction); unused otherwise
+real*8             :: re_eq_smooth_len  = 0.d0        !< smoothing length, in units of the label l, of a
+                                                      !< curvature penalty on the Nprof PROFILE inside the
+                                                      !< q-matching solve (re_eq_op_lambda only penalises
+                                                      !< the per-iteration STEP, so ripple that q cannot
+                                                      !< see is never removed by it). The solve minimises
+                                                      !<   mean (q/q_t - 1)^2 + len^4 * int (n'')^2 dl,
+                                                      !< n = Nprof/max(Nprof): structure of wavelength
+                                                      !< below ~ 2 pi len is suppressed even where q
+                                                      !< resolves it, longer q-invisible structure too.
+                                                      !< Trades q accuracy for smoothness, so the q error
+                                                      !< floors above zero: loosen re_eq_tol_q /
+                                                      !< re_eq_tol_q_soft to what is acceptable.
+                                                      !< Typical 0.01 - 0.03. 0 (default) = off, the
+                                                      !< solve is then unchanged.
 real*8             :: re_eq_ratio_clamp = 2.d0        !< per-iteration clamp of the transplant ratio
 integer            :: re_eq_max_it_out  = 200          !< maximum outer iterations
 integer            :: re_eq_n_l         = 201         !< number of points of the Nprof(l) table
@@ -350,7 +386,7 @@ contains
 !> Read the input tables, build the classes, write the startup log.
 !> Called once (my_id == 0) at the beginning of the equilibrium solve.
 subroutine re_eq_init(my_id)
-  use phys_module, only: F0, R_geo, amin, FF_coef, T_coef, num_ffprime, num_T
+  use phys_module, only: F0, R_geo, FF_coef, T_coef, num_ffprime, num_T
   implicit none
   integer, intent(in) :: my_id
   integer :: s
@@ -420,9 +456,15 @@ subroutine re_eq_init(my_id)
     write(*,'(A)')      '   absorbing edge       : ON  (Nprof(Ahat=1) = 0;'
     write(*,'(A)')      '                          re_eq_edge_taper has no effect)'
   endif
+  if (re_eq_lcfs_a .gt. 0.d0) then
+    write(*,'(A,F9.5,A)') '   plasma radius scale  : ', re_eq_a_scale(), ' m (re_eq_lcfs_a)'
+  else
+    write(*,'(A,F9.5,A)') '   plasma radius scale  : ', re_eq_a_scale(), ' m (amin; set re_eq_lcfs_a'
+    write(*,'(A)')        '                          if amin scales a domain boundary file)'
+  endif
   write(*,*) '    s    E_kin[eV]      xi        weight     gamma      v_par[m/s]     d_s'
   do s = 1, re_eq_n_class
-    d_s = re_cl_alpha(s) / (B0 * amin)
+    d_s = re_cl_alpha(s) / (B0 * re_eq_a_scale())
     write(*,'(I5,ES13.4,F10.5,ES13.4,F10.3,ES15.6,ES12.3)') &
       s, re_cl_ekin(s), re_cl_xi(s), re_cl_w(s), re_cl_gamma(s), re_cl_vpar(s), d_s
   enddo
@@ -1012,13 +1054,13 @@ end function re_eq_nprof_at
 !> only costs a few extra outer iterations.
 subroutine re_eq_init_nprof(my_id)
   use tr_module
-  use phys_module, only: F0, R_geo, amin
+  use phys_module, only: F0, R_geo
   implicit none
   integer, intent(in) :: my_id
   integer, parameter  :: nr = 512
   integer :: i, k, ipass
   real*8  :: B0, r(nr), q(nr), ph(nr), Ienc(nr), Bth(nr), j(nr), dq_dr(nr)
-  real*8  :: psi_pol, vbar, l, dl
+  real*8  :: psi_pol, vbar, l, dl, a_pl
 
   call tr_allocate(re_nprof_l, 1, re_eq_n_l, "re_nprof_l", CAT_GRID)
   call tr_allocate(re_nprof,   1, re_eq_n_l, "re_nprof",   CAT_GRID)
@@ -1036,10 +1078,11 @@ subroutine re_eq_init_nprof(my_id)
   re_eq_reverted      = .false.
   re_eq_done          = .false.
 
-  B0 = abs(F0) / R_geo
+  B0   = abs(F0) / R_geo
+  a_pl = re_eq_a_scale()
   do i = 1, nr
-    r(i)  = amin * dble(i) / dble(nr)
-    ph(i) = (r(i)/amin)**2          ! first pass: psihat ~ (r/a)^2
+    r(i)  = a_pl * dble(i) / dble(nr)
+    ph(i) = (r(i)/a_pl)**2          ! first pass: psihat ~ (r/a)^2
   enddo
 
   do ipass = 1, 2
@@ -1103,9 +1146,147 @@ subroutine re_eq_init_nprof(my_id)
     re_nprof(k) = re_nprof(k) * R_geo / (EL_CHG * vbar)
   enddo
 
+  ! --- optional: replace the SHAPE by a fluid RE density profile. The
+  !     q-based guess above is still computed: its integral sets the
+  !     amplitude, which matters only in full_q mode (q_shape rescales to
+  !     re_eq_I_RE every inner iteration anyway).
+  if (trim(re_eq_nprof_file) .ne. 'none') call re_eq_nprof_from_file()
+
   call re_eq_apply_beam_envelope()
 
 end subroutine re_eq_init_nprof
+
+
+!=======================================================================
+!> Initial-guess Nprof SHAPE from a flux-surface-averaged RE density table
+!> (re_eq_nprof_file), e.g. from a fluid RE run. Replaces the shape of the
+!> q-based guess already in re_nprof, keeping its integral over the label.
+!>
+!> The label l is identified with Psi_N of the table: exact for a class
+!> with negligible drift shift, and only the starting point of the q
+!> iteration otherwise. Table content beyond Psi_N = 1 has no drift
+!> surface to go to (the labels end at the loss boundary) and is dropped;
+!> the dropped share is reported. A floor of 1e-3 of the peak is kept for
+!> the same reason as in the q-based guess: the outer update is
+!> multiplicative, so a label starting at exactly zero could never recover.
+subroutine re_eq_nprof_from_file()
+  implicit none
+  integer, parameter :: max_rows = 100000
+  integer :: iunit, ierr, n, ipos, k, i, ipass
+  real*8  :: cols(2), x, w
+  real*8, allocatable :: tp(:), tv(:)
+  real*8  :: Nn(re_eq_n_l), Ns(re_eq_n_l), sum_q, sum_f, int_in, int_all, lost
+  logical :: has_pos, has_neg
+  character(len=1024) :: line
+
+  allocate(tp(max_rows), tv(max_rows))
+  iunit = 439
+  open(iunit, file=trim(re_eq_nprof_file), status='old', action='read', iostat=ierr)
+  if (ierr .ne. 0) then
+    write(*,*) 'ERROR: cannot open re_eq_nprof_file: ', trim(re_eq_nprof_file)
+    stop 1
+  endif
+  n = 0;  has_pos = .false.;  has_neg = .false.
+  do
+    read(iunit,'(A)',iostat=ierr) line
+    if (ierr .ne. 0) exit
+    ipos = index(line, '#')
+    if (ipos .gt. 0) line = line(1:ipos-1)
+    if (len_trim(line) .eq. 0) cycle
+    read(line,*,iostat=ierr) cols
+    if (ierr .ne. 0) then
+      write(*,*) 'ERROR: re_eq: expected 2 columns (Psi_N n_RE) in ', trim(re_eq_nprof_file)
+      stop 1
+    endif
+    n = n + 1
+    if (n .gt. max_rows) then
+      write(*,*) 'ERROR: more than ', max_rows, ' rows in ', trim(re_eq_nprof_file)
+      stop 1
+    endif
+    if (n .gt. 1) then
+      if (cols(1) .le. tp(n-1)) then
+        write(*,*) 'ERROR: re_eq: Psi_N (column 1) must increase strictly in ', &
+                   trim(re_eq_nprof_file)
+        stop 1
+      endif
+    endif
+    tp(n) = cols(1)
+    tv(n) = cols(2)
+    if (tv(n) .gt. 0.d0) has_pos = .true.
+    if (tv(n) .lt. 0.d0) has_neg = .true.
+  enddo
+  close(iunit)
+  if (n .lt. 2) then
+    write(*,*) 'ERROR: re_eq_nprof_file needs at least 2 rows: ', trim(re_eq_nprof_file)
+    stop 1
+  endif
+  ! a density is positive; a column of a single sign is taken by magnitude
+  if (has_pos .and. has_neg) then
+    write(*,'(A)') ' WARNING: re_eq: re_eq_nprof_file n_RE has both signs; negative'
+    write(*,'(A)') '          values are clipped to zero before the floor is applied'
+    tv(1:n) = max(tv(1:n), 0.d0)
+  else
+    tv(1:n) = abs(tv(1:n))
+  endif
+
+  ! --- share of the table beyond Psi_N = 1 (trapezoid in Psi_N; a proxy for
+  !     the current share, exact only for a flux-surface-area weight ~ const)
+  int_in = 0.d0;  int_all = 0.d0
+  do i = 2, n
+    w = 0.5d0 * (tv(i) + tv(i-1)) * (tp(i) - tp(i-1))
+    int_all = int_all + w
+    if (tp(i) .le. 1.d0) then
+      int_in = int_in + w
+    else if (tp(i-1) .lt. 1.d0) then
+      int_in = int_in + w * (1.d0 - tp(i-1)) / (tp(i) - tp(i-1))
+    endif
+  enddo
+  lost = 0.d0
+  if (int_all .gt. 0.d0) lost = 1.d0 - int_in / int_all
+
+  ! --- linear interpolation onto the label grid (end values held outside)
+  do k = 1, re_eq_n_l
+    x = re_nprof_l(k)
+    if (x .le. tp(1)) then
+      Nn(k) = tv(1)
+    else if (x .ge. tp(n)) then
+      Nn(k) = tv(n)
+    else
+      i = 2
+      do while (tp(i) .lt. x)
+        i = i + 1
+      enddo
+      Nn(k) = tv(i-1) + (tv(i) - tv(i-1)) * (x - tp(i-1)) / (tp(i) - tp(i-1))
+    endif
+  enddo
+  deallocate(tp, tv)
+
+  ! --- light smoothing against postproc noise (3 passes of [1/4,1/2,1/4],
+  !     width ~ 1.5 label intervals)
+  do ipass = 1, 3
+    Ns = Nn
+    do k = 2, re_eq_n_l - 1
+      Ns(k) = 0.25d0*Nn(k-1) + 0.5d0*Nn(k) + 0.25d0*Nn(k+1)
+    enddo
+    Nn = Ns
+  enddo
+
+  if (maxval(Nn) .le. 0.d0) then
+    write(*,*) 'ERROR: re_eq: re_eq_nprof_file gives no positive density inside Psi_N <= 1'
+    stop 1
+  endif
+  Nn = max(Nn, 1.d-3 * maxval(Nn))
+
+  sum_q = sum(re_nprof(1:re_eq_n_l))
+  sum_f = sum(Nn)
+  re_nprof(1:re_eq_n_l) = Nn * (sum_q / sum_f)
+
+  write(*,'(A,A,A)')  '   initial Nprof guess  : shape from ', trim(re_eq_nprof_file), &
+    ' (label = Psi_N)'
+  if (lost .gt. 1.d-3) &
+    write(*,'(A,F6.2,A)') '                          ', 100.d0*lost, &
+      '% of the table (by Psi_N integral) lies beyond Psi_N = 1 and is dropped'
+end subroutine re_eq_nprof_from_file
 
 
 !=======================================================================
@@ -1269,7 +1450,6 @@ subroutine re_eq_find_drift_axis(node_list, element_list, alpha, R0, Z0, &
                                  R_ax, Z_ax, A_ax, ifail)
   use data_structure
   use equil_info, only: ES
-  use phys_module, only: amin
   use mod_model_settings, only: var_psi
   implicit none
   type (type_node_list),    intent(in)  :: node_list
@@ -1314,7 +1494,7 @@ subroutine re_eq_find_drift_axis(node_list, element_list, alpha, R0, Z0, &
   ! --- least-squares paraboloid A ~ c1 + c2 x + c3 y + c4 x^2 + c5 xy + c6 y^2
   !     over the nodes within r_fit of the scan extremum (x = R-R_scan,
   !     y = Z-Z_scan); grow the radius until enough nodes participate
-  r_fit = 0.05d0 * amin
+  r_fit = 0.05d0 * re_eq_a_scale()
   do i_pass = 1, 8
     M = 0.d0;  rhs = 0.d0;  n_fit = 0
     do i = 1, node_list%n_nodes
@@ -1417,7 +1597,6 @@ subroutine re_eq_grad_psi(node_list, element_list, R, Z, psi, dpsi_dR, dpsi_dZ, 
   use data_structure
   use mod_interp, only: interp_PRZ
   use mod_model_settings, only: var_psi
-  use phys_module, only: amin
   implicit none
   interface
     subroutine find_RZ(node_list,element_list,R_find,Z_find,R_out,Z_out,ielm_out,s_out,t_out,ifail)
@@ -1443,8 +1622,8 @@ subroutine re_eq_grad_psi(node_list, element_list, R, Z, psi, dpsi_dR, dpsi_dZ, 
   real*8, parameter :: off_Z(9) = (/ 0.d0,  1.d0,  1.d0, -1.d0, -1.d0,  1.d0,  1.d0, -1.d0, -1.d0 /)
 
   do i_try = 1, 9
-    eps = 1.d-5 * amin
-    if (i_try .ge. 6) eps = 1.d-3 * amin
+    eps = 1.d-5 * re_eq_a_scale()
+    if (i_try .ge. 6) eps = 1.d-3 * re_eq_a_scale()
     R_try = R + off_R(i_try) * eps
     Z_try = Z + off_Z(i_try) * eps
     call find_RZ(node_list, element_list, R_try, Z_try, R_out, Z_out, i_elm, s, t, ifail)
@@ -1985,6 +2164,7 @@ subroutine re_eq_operator_update(node_list, element_list, n_lev, ph_lev, q_lev, 
   real*8  :: L(re_eq_n_l, re_eq_n_l), AtA(re_eq_n_l, re_eq_n_l), Atb(re_eq_n_l)
   real*8  :: sts, bfac, Ms(n_lev), yv(n_lev), s_real(re_eq_n_l)
   real*8  :: u(re_eq_n_l), qt_at, wcon, umin, umax
+  real*8  :: Bs(re_eq_n_l, re_eq_n_l), cs(re_eq_n_l), dl, n_ref, mu_s, nm, n0, np
 
   ! --- realised change of Nprof since the previous residual measurement
   if (.not. allocated(re_eq_N_prev)) allocate(re_eq_N_prev(re_eq_n_l), re_eq_r_prev(n_lev))
@@ -2049,6 +2229,43 @@ subroutine re_eq_operator_update(node_list, element_list, n_lev, ph_lev, q_lev, 
 
   AtA = matmul(transpose(M), M) + re_eq_op_lambda * matmul(transpose(L), L)
   Atb = matmul(transpose(M), rhs)
+
+  ! --- Curvature penalty on the PROFILE (re_eq_smooth_len > 0).
+  !     The L-term above penalises the curvature of the step u only, so its
+  !     fixed point is the unregularised q match and whatever ripple q does
+  !     not see stays in Nprof (there are fewer q levels than table points,
+  !     so such directions always exist). Here the curvature of the UPDATED
+  !     profile n (1 + u), n = Nprof/max(Nprof), is penalised instead:
+  !
+  !       (1/n_good) |M u - r|^2 + len^4 * dl * sum_k [ D (n (1+u)) ]_k^2
+  !
+  !     with D the second difference divided by dl^2, i.e. a discretisation
+  !     of len^4 * int (n'')^2 dl. Both terms are means/integrals, so len
+  !     keeps its meaning when re_eq_n_l or re_eq_n_q_levels change. It is
+  !     linear in u:  D (n (1+u)) = cs + Bs u,  Bs = D diag(n),  cs = D n.
+  !     The fixed point (u = 0) is then the stationary point of the
+  !     regularised objective rather than of the q misfit alone.
+  !     Rows that reach beyond the beam edge are skipped: the raw table is
+  !     zeroed there (re_eq_apply_beam_envelope) and that cut is not
+  !     curvature of the profile.
+  if (re_eq_smooth_len .gt. 0.d0) then
+    n_ref = maxval(re_nprof(1:re_eq_n_l))
+    if (n_ref .gt. 0.d0) then
+      dl   = re_nprof_l(2) - re_nprof_l(1)
+      mu_s = re_eq_smooth_len**4 * dl * real(n_good,8)
+      Bs   = 0.d0;  cs = 0.d0
+      do k = 2, re_eq_n_l - 1
+        if ((re_eq_l_beam .lt. 1.d0) .and. (re_nprof_l(k+1) .gt. re_eq_l_beam)) cycle
+        nm = re_nprof(k-1) / n_ref / dl**2
+        n0 = re_nprof(k)   / n_ref / dl**2
+        np = re_nprof(k+1) / n_ref / dl**2
+        Bs(k,k-1) = nm;  Bs(k,k) = -2.d0*n0;  Bs(k,k+1) = np
+        cs(k)     = nm - 2.d0*n0 + np
+      enddo
+      AtA = AtA + mu_s * matmul(transpose(Bs), Bs)
+      Atb = Atb - mu_s * matmul(transpose(Bs), cs)
+    endif
+  endif
 
   if (re_eq_absorbing_edge) then
     wcon = 1.d3 * max(maxval(abs(M)), 1.d0)
@@ -2524,6 +2741,13 @@ subroutine re_eq_outer_update(my_id, node_list, element_list, n_lev, ph_lev, q_l
         ES%LCFS_kappa, ', target ', re_eq_lcfs_kappa, ')'
   endif
   write(*,'(A,F10.5)') '                q amplitude (achieved/target) = ', c_glob
+  if (re_eq_smooth_len .gt. 0.d0) then
+    write(*,'(A,ES11.3,A,F7.4,A)') '                Nprof roughness   = ', re_eq_nprof_roughness(), &
+      '   (rms n'''', n = Nprof/max; smoothing length ', re_eq_smooth_len, ')'
+  else
+    write(*,'(A,ES11.3,A)') '                Nprof roughness   = ', re_eq_nprof_roughness(), &
+      '   (rms n'''', n = Nprof/max; re_eq_smooth_len = 0, not penalised)'
+  endif
   if (maxval(re_cl_edge_frac) .gt. 2.d-1) &
     write(*,'(A,ES10.2,A)') ' WARNING: re_eq: ', maxval(re_cl_edge_frac), &
       ' of the current of the worst class is carried on the outermost 5% of'  // &
@@ -2988,6 +3212,47 @@ subroutine re_eq_apply_beam_envelope()
     if (re_nprof_l(k) .gt. re_eq_l_beam) re_nprof(k) = 0.d0
   enddo
 end subroutine re_eq_apply_beam_envelope
+
+
+!=======================================================================
+!> Plasma minor-radius scale [m] for the solver's internal length scales
+!> (cylindrical initial Nprof guess, drift-axis fit radius, find_RZ retry
+!> offsets, printed d_s): re_eq_lcfs_a when set, otherwise amin. amin is the
+!> scale of the computational DOMAIN boundary -- with an R_Z_psi_bnd_file it
+!> multiplies the file contour and is then 1 for a domain taken as written,
+!> typically the vessel -- so it is the plasma radius only for an analytic
+!> boundary that coincides with the plasma edge.
+function re_eq_a_scale() result(a)
+  use phys_module, only: amin
+  implicit none
+  real*8 :: a
+  if (re_eq_lcfs_a .gt. 0.d0) then
+    a = re_eq_lcfs_a
+  else
+    a = amin
+  endif
+end function re_eq_a_scale
+
+
+!=======================================================================
+!> Roughness of the Nprof table: sqrt( int (n'')^2 dl ) with
+!> n = Nprof/max(Nprof), over the same rows the re_eq_smooth_len penalty
+!> acts on. Reported every outer iteration so the q-error / smoothness
+!> trade-off of a given re_eq_smooth_len is visible.
+function re_eq_nprof_roughness() result(rough)
+  implicit none
+  real*8  :: rough, n_ref, dl
+  integer :: k
+  rough = 0.d0
+  n_ref = maxval(re_nprof(1:re_eq_n_l))
+  if (n_ref .le. 0.d0) return
+  dl = re_nprof_l(2) - re_nprof_l(1)
+  do k = 2, re_eq_n_l - 1
+    if ((re_eq_l_beam .lt. 1.d0) .and. (re_nprof_l(k+1) .gt. re_eq_l_beam)) cycle
+    rough = rough + ((re_nprof(k-1) - 2.d0*re_nprof(k) + re_nprof(k+1)) / n_ref / dl**2)**2
+  enddo
+  rough = sqrt(rough * dl)
+end function re_eq_nprof_roughness
 
 
 !=======================================================================
